@@ -151,6 +151,16 @@ jobs:
           }
         }
 
+    - name: Validate cross-process guest memory
+      shell: pwsh
+      run: |
+        foreach ($mode in "write","read") {
+          $env:WATERNOOSE_TEST_BACKING = $mode
+          $p = Start-Process -FilePath "./package/waternoose.exe" -ArgumentList "--list-settings" -WindowStyle Hidden -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Memory $mode failed ($($p.ExitCode))" }
+          "Memory $mode passed"
+        }
+
     - uses: actions/upload-artifact@v4
       with:
         name: waternoose-windows-x86_64

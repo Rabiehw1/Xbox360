@@ -18,6 +18,9 @@
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/emulator_window.h"
 #include "xenia/app/opening.h"
+#include <fstream>
+#include <cstdlib>
+#include "xenia/memory.h"
 #include "xenia/base/opening.h"
 #include "xenia/app/game_menu_settings.h"
 #include "xenia/base/assert.h"
@@ -438,6 +441,37 @@ std::vector<std::unique_ptr<hid::InputDriver>> EmulatorApp::CreateInputDrivers(
 }
 
 bool EmulatorApp::PrintInformation() {
+  if (auto* operation = std::getenv("WATERNOOSE_TEST_BACKING"); operation && cvars::list_settings) {
+    constexpr uint32_t addr = 0x90010000;
+    constexpr uint32_t phys = 0x1000000;
+    constexpr uint32_t rw = kMemoryProtectRead | kMemoryProtectWrite;
+    Memory machine;
+    if (std::string(operation) == "write") {
+      if (!machine.Initialize()) std::exit(21);
+      auto* heap = machine.LookupHeap(addr);
+      if (!heap->AllocFixed(addr, 12288, 4096, kMemoryAllocationReserve, rw) ||
+          !heap->AllocFixed(addr, 8192, 4096, kMemoryAllocationCommit, rw))
+        std::exit(22);
+      *machine.TranslateVirtual<uint32_t*>(addr) = 0x12345678;
+      *machine.TranslatePhysical<uint32_t*>(phys) = 0x76543210;
+      if (!heap->Protect(addr, 4096, kMemoryProtectRead, nullptr)) std::exit(23);
+      std::ofstream out("synthetic.ram", std::ios::binary);
+      if (!machine.WriteSnapshot(out)) std::exit(24);
+      out.close();
+      if (!out.good()) std::exit(25);
+    } else {
+      std::ifstream in("synthetic.ram", std::ios::binary);
+      if (!machine.InitializeFromSnapshot(in)) std::exit(26);
+      if (*machine.TranslateVirtual<uint32_t*>(addr) != 0x12345678 ||
+          *machine.TranslatePhysical<uint32_t*>(phys) != 0x76543210) std::exit(27);
+      if (machine.QueryRangeAccess(addr, 4096) != memory::PageAccess::kReadOnly ||
+          machine.QueryRangeAccess(addr + 4096, 4096) != memory::PageAccess::kReadWrite ||
+          machine.QueryRangeAccess(addr + 8192, 4096) != memory::PageAccess::kNoAccess)
+        std::exit(28);
+      if (!machine.LookupHeap(addr)->Release(addr)) std::exit(29);
+    }
+    return true;
+  }
   if (cvars::list_settings) {
     if (xe::BeginConsoleOutput()) {
       const std::string catalogue = app::game_menu_settings::CatalogueJson();
