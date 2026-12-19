@@ -23,10 +23,12 @@
 
 #include "xenia/base/logging.h"
 #include "xenia/base/threading.h"
+#include "xenia/kernel/dispatch_barrier.h"
 
 namespace xe {
 namespace kernel {
 
+struct ThreadRegisterSnapshot;
 class KernelState;
 class XObject;
 class XThread;
@@ -51,6 +53,16 @@ class GuestScheduler {
   // after).
   void EnsureStarted();
   void Shutdown();
+
+  // Only guest dispatch is stopped. Device workers and I/O need separate
+  // fences. The visitor must not wait on guest work or initiate shutdown.
+  bool WithDispatchStopped(std::chrono::milliseconds timeout,
+                           const std::function<bool()>& visitor);
+
+  // A CPU-only capture. Reject fibers without a translated continuation
+  // rather than assuming the link register is the next instruction.
+  bool CaptureGuestRegisters(std::chrono::milliseconds timeout,
+                             std::vector<ThreadRegisterSnapshot>& out);
 
   // Logs at debug level what each CPU runs and each parked fiber waits on, so
   // the log ends with the state the title was stopped in. No-op unless
@@ -358,6 +370,8 @@ class GuestScheduler {
   // Guards every CPU's ready and blocked lists. Never held across a fiber
   // switch.
   std::mutex lock_;
+  DispatchBarrier dispatch_barrier_{kMaxCpus};
+  std::atomic<bool> dispatch_ready_{false};
   Cpu cpus_[kMaxCpus];
 
   // A fiber yielding while it holds the recursive global lock lets a

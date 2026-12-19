@@ -457,6 +457,10 @@ typedef struct alignas(64) PPCContext_s {
   const uint64_t* tlb_read;
   const uint64_t* tlb_write;
 
+  // Only valid while the x64 dispatcher is yielding at a translated block
+  // boundary. A blocked kernel call must be resumed by its own continuation.
+  uint32_t parked_guest_pc;
+
   template <typename T = uint8_t*>
   inline T TranslateVirtual(uint32_t guest_address) XE_RESTRICT const {
     static_assert(std::is_pointer_v<T>);
