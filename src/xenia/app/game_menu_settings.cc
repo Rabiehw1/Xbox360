@@ -103,8 +103,8 @@ const std::vector<Curated>& CuratedSettings() {
        "Right stick dead zone",
        "How far the right stick moves before the game sees it.", true, 0.0, 1.0,
        0.05},
-      {"guide_button", "Controllers", "Hold Guide for the game menu",
-       "Hold the Guide button for one second to open this menu. Escape always "
+      {"guide_button", "Controllers", "Guide opens the game menu",
+       "Press Guide or hold Back + Start for one second. Escape always "
        "opens it.",
        true},
       {"user_language", "System", "Console language"},

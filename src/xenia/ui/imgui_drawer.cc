@@ -1132,8 +1132,9 @@ void ImGuiDrawer::UpdateGamepads() {
   if (controller_to_poke == XUserIndexNone) {
     gamepad_buttons_held_ = 0;
     gamepad_buttons_held_pending_ = false;
-    io.ClearInputKeys();
-    return;
+    // Release pad buttons through their own events. Clearing the entire keyboard
+    // here cancels Enter between press and release whenever a pad is connected.
+    gamepad_state = {};
   }
 
   io.BackendFlags |= ImGuiBackendFlags_HasGamepad;

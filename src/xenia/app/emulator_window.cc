@@ -225,7 +225,7 @@ DEFINE_bool(fullscreen, false, "Whether to launch the emulator in fullscreen.",
             "Display");
 
 DEFINE_bool(guide_button, true,
-            "Hold the Guide button, or Back and Start together, for one second "
+            "Press Guide or hold Back and Start together for one second "
             "to open the game menu.",
             "UI");
 
@@ -933,7 +933,12 @@ void EmulatorWindow::OnEmulatorInitialized() {
            ->xam_state()
            ->profile_manager()
            ->GetAccountCount()) {
-    ShowNoProfilePrompt();
+    // Don't cover the startup movies or block the presenter with a modal.
+    if (!cvars::target.empty() && !xe::IsUnattended()) {
+      profile_prompt_pending_ = true;
+    } else {
+      ShowNoProfilePrompt();
+    }
   }
 
   // When a title launches outside of RunTitle (e.g. --target on the command
@@ -3705,6 +3710,7 @@ void EmulatorWindow::ShowNoProfilePrompt() {
     return;
   }
 
+  if (launched_by_arcadia_) return;
   wxMessageDialog add_games_prompt(
       parent,
       _("Would you like to add games now?\n\nYou can also do this later "
@@ -4066,6 +4072,13 @@ void EmulatorWindow::StartFrameRateTimer() {
       UpdateTitle();
       if (presenter_painting_) {
         presenter_painting_->RefreshFrameRateOverlayFromUIThread();
+      }
+      if (profile_prompt_pending_ && !opening::active && !HasOpenDialogs() &&
+          emulator_->is_title_open() && !emulator_->is_relaunching()) {
+        profile_prompt_pending_ = false;
+        if (!emulator_->kernel_state()->xam_state()->profile_manager()->GetAccountCount()) {
+          ShowNoProfilePrompt();
+        }
       }
     });
   }

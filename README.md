@@ -52,20 +52,25 @@ Formats: `.iso`, `.xex` (extracted games), Games on Demand / Arcade packages (ST
 - `--version` prints `Waternoose <version>` and exits.
 - `--list-settings` prints every setting as JSON (the catalogue Arcadia reads) and exits.
 
-## Game menu
+## Startup and game menu
 
-Hold the controller's **Guide** button for one second (or **Back** and **Start** together, for
-controllers without one), or press **Escape**, to pause the game and open the menu Arcadia's
-emulators share: Resume game, Controllers, Settings, Change disc (dashboard only), Screenshot,
-Restart game, Manage saves and Return to library (Quit Waternoose when not started by Arcadia).
-Save state and Load state stay greyed out: the Xbox 360 core keeps no save states. B, Guide or
-Escape closes the menu or goes back a page.
+When Arcadia launches a game, its Power On film and the Waternoose opening run in the
+game window while the title loads. Direct command-line game launches play the Waternoose
+opening alone. Press A, Start, Enter or Escape after releasing the launch button to skip.
+The in-game audio and controls stay muted during playback. The library and unattended
+runs do not play the opening. A first-run profile prompt follows playback if needed.
 
-**Settings** holds every setting, on pages: Video, Audio, Controllers, System, Network and
-Interface first, then one page per setting group. LB and RB change page; left and right change a
-value; A toggles, picks the next choice, or types a number or text. Changes are saved to
-`waternoose.config.toml` at once. **Manage saves** lists the game's saved games for every profile;
-A, then A again, deletes one.
+Press **Guide** or **Escape**, or hold **Back + Start** for one second, to pause and
+open the game menu. Choose **Resume game**, **Settings** or **Return to library**
+(**Quit Waternoose** outside Arcadia). Save state and Load state are disabled because
+the Xbox 360 core does not implement save states. B, Guide and Escape go back one level.
+
+**Settings → General** includes Screenshot, Manage saves, Change disc (dashboard only)
+and Restart game. Manage saves lists saved games by profile and asks for confirmation
+before deleting one. Use the page list or LB/RB (Page Up/Page Down) for all native
+options, including Video, Audio, Controllers, System, Network and Interface. Left and
+right adjust values. A selects or starts editing. Changes persist in
+`waternoose.config.toml`. The selected row explains when each change takes effect.
 
 ## Online
 

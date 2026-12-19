@@ -8,8 +8,8 @@
  */
 
 #include "xenia/base/opening.h"
-#include <wx/iconbndl.h>
 #include "xenia/ui/window_wx.h"
+#include <wx/iconbndl.h>
 
 #include <wx/config.h>
 #include <wx/persist.h>
@@ -309,17 +309,17 @@ bool WxWindow::OpenImpl() {
     if (HICON hicon = static_cast<HICON>(
           ::LoadImageW(GetModuleHandle(nullptr), L"MAINICON", IMAGE_ICON, 256,
                        256, LR_DEFAULTCOLOR))) {
-    wxIcon icon;
-    icon.CreateFromHICON(hicon);
-    wxBitmap bitmap(icon);
-    auto* cover = startup_cover_;
-    cover->Bind(wxEVT_PAINT, [bitmap, cover](wxPaintEvent&) {
-      wxPaintDC dc(cover);
-      wxSize win_size = cover->GetClientSize();
-      wxSize bmp_size = bitmap.GetSize();
-      dc.DrawBitmap(bitmap, (win_size.GetWidth() - bmp_size.GetWidth()) / 2,
-                    (win_size.GetHeight() - bmp_size.GetHeight()) / 2, true);
-    });
+      wxIcon icon;
+      icon.CreateFromHICON(hicon);
+      wxBitmap bitmap(icon);
+      auto* cover = startup_cover_;
+      cover->Bind(wxEVT_PAINT, [bitmap, cover](wxPaintEvent&) {
+        wxPaintDC dc(cover);
+        wxSize win_size = cover->GetClientSize();
+        wxSize bmp_size = bitmap.GetSize();
+        dc.DrawBitmap(bitmap, (win_size.GetWidth() - bmp_size.GetWidth()) / 2,
+                      (win_size.GetHeight() - bmp_size.GetHeight()) / 2, true);
+      });
     }
   }
 #endif
