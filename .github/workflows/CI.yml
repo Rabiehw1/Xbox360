@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'web/**'
+      - 'LICENSE'
+  pull_request:
+    # ready_for_review is what starts the pipeline for a PR that was opened as
+    # a draft, since the build job below skips while it stays one.
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths-ignore:
+      - '*.md'
+      - 'docs/**'
+      - 'web/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+# No workflow-level `permissions:` block; each job declares its own minimum
+# set explicitly. Workflow-level restrictions can cap job-level overrides in
+# ways that break release creation, so this keeps the publish jobs'
+# `contents: write` intact.
+
+jobs:
+  # Reserves the release number up front so the builds can bake it in. Only edge
+  # pushes get one, everything else builds with an empty version.
+  version:
+    name: Version
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.reserve.outputs.version }}
+    steps:
+      - name: Reserve release number
+        id: reserve
+        if: |
+          github.repository == 'has207/xenia-edge' &&
+          github.event_name == 'push' &&
+          github.ref == 'refs/heads/edge'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          refs=$(git ls-remote --tags "https://github.com/${GH_REPO}")
+          # A full re-run keeps the number this commit already has.
+          tag=$(printf '%s\n' "$refs" | sed -n "s|^${GITHUB_SHA}\trefs/tags/\([0-9]\{8\}\.[0-9]\+\)$|\1|p" | head -n1)
+          # UTC date plus a per-day counter from 0, e.g. 20261125.0
+          day=$(date -u +%Y%m%d)
+          n=$(printf '%s\n' "$refs" | sed -n "s|.*\trefs/tags/${day}\.\([0-9]\+\)$|\1|p" | sort -n | tail -n1)
+          n=${n:--1}
+          # Creating a ref fails if it exists, so a concurrent run moves on to the next number.
+          for attempt in 1 2 3 4 5; do
+            [ -n "$tag" ] && break
+            n=$((n + 1))
+            if gh api "repos/${GH_REPO}/git/refs" -f ref="refs/tags/${day}.${n}" -f sha="$GITHUB_SHA" > /dev/null; then
+              tag="${day}.${n}"
+            fi
+          done
+          if [ -z "$tag" ]; then
+            echo "::error::Could not reserve a release number"
+            exit 1
+          fi
+          echo "Version: $tag"
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  # One build job for every ref, each granted `actions: write` so any branch can
+  # populate the sccache cache. Cache writes cover only third_party (stable
+  # across branches), keeping per-branch entries small and isolated. Fork PRs
+  # get a read-only token from GitHub regardless, so sccache self-demotes to
+  # read-only on its startup write probe. `contents: write` is for the publish
+  # jobs inside, the build jobs drop it.
+  build:
+    name: Build
+    needs: version
+    # Draft PRs don't need the pipeline. Marking one ready re-triggers it.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.draft == false
+    permissions:
+      contents: write
+      actions: write
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}

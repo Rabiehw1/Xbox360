@@ -1,0 +1,500 @@
+name: Build (reusable)
+
+# Callable from CI.yml. The caller grants `actions: write` so sccache can
+# populate the GHA cache; fork PRs get a read-only token from GitHub anyway, so
+# sccache self-demotes to read-only on its startup write probe there.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Release number to bake in, empty for non-release builds.
+        type: string
+        default: ''
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+      - name: Setup
+        run: |
+          pipx install clang-format==21.1.8
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Lint
+        run: ./xenia-build.py lint --all
+
+  build-linux:
+    name: Build Linux
+    needs: lint
+    # Build on the oldest supported LTS so the AppImage's glibc floor (taken from
+    # the build host) stays low enough for Ubuntu 22.04 / Debian 12 users.
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Cache linuxdeploy tools
+        id: cache-linuxdeploy
+        uses: actions/cache@v5
+        with:
+          path: ~/linuxdeploy
+          key: ${{ runner.os }}-linuxdeploy-tools
+          restore-keys: |
+            ${{ runner.os }}-linuxdeploy-
+
+      - name: Cache Slang
+        id: cache-slang
+        uses: actions/cache@v5
+        with:
+          path: .slang
+          # Keep in sync with SLANG_VERSION in xenia-build.py.
+          key: ${{ runner.os }}-${{ runner.arch }}-slang-2026.8
+
+      - name: Download Slang
+        if: steps.cache-slang.outputs.cache-hit != 'true'
+        run: ./xenia-build.py slang
+
+      - name: Cache apt packages
+        uses: actions/cache@v5
+        with:
+          path: |
+            ~/apt-archives
+            ~/apt-lists
+          # Saved together, so the indices and the .debs they name always agree.
+          # Stable key: fetched once, reused after. Bump the version to refresh.
+          key: ${{ runner.os }}-apt-jammy-clang21-gcc14-v2
+
+      - name: Setup
+        # retry.yml re-runs the job when this times out.
+        timeout-minutes: 10
+        run: |
+          UBUNTU_BASE=$(lsb_release -cs)
+          # Signing keys for the two sources below, kept in the repo since
+          # fetching them can fail.
+          sudo cp .github/apt-keys/*.asc /etc/apt/trusted.gpg.d/
+          # --no-update, then one update below. add-apt-repository otherwise
+          # refetches every index.
+          sudo apt-add-repository --no-update "deb http://apt.llvm.org/${UBUNTU_BASE}/ llvm-toolchain-${UBUNTU_BASE}-21 main"
+          # jammy's default libstdc++ is GCC 12, whose <ranges> Clang can't
+          # compile; GCC 13's <chrono> then trips a consteval bug. g++-14 is
+          # the first libstdc++ Clang compiles cleanly (and what 24.04 ships).
+          echo "deb https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu ${UBUNTU_BASE} main" \
+            | sudo tee /etc/apt/sources.list.d/ubuntu-toolchain-r-test.list > /dev/null
+
+          # restricted is 15 MB of the index and holds nothing we install.
+          sudo sed -i 's/ restricted//g' /etc/apt/sources.list
+
+          # A dead mirror otherwise costs 120s per index file before failover.
+          printf '%s\n' \
+            'APT::Keep-Downloaded-Packages "true";' \
+            'Acquire::Languages "none";' \
+            'Acquire::Retries "2";' \
+            'Acquire::http::Timeout "15";' \
+            'Acquire::https::Timeout "15";' \
+            'Acquire::Check-Valid-Until "false";' \
+            | sudo tee /etc/apt/apt.conf.d/99ci > /dev/null
+
+          # Restore both halves before updating; update keeps the restored
+          # indices for any source it cannot reach.
+          sudo cp -a ~/apt-lists/. /var/lib/apt/lists/ 2>/dev/null || true
+          sudo chown -R root:root /var/lib/apt/lists
+          sudo cp -n ~/apt-archives/*.deb /var/cache/apt/archives/ 2>/dev/null || true
+
+          sudo apt-get -y update
+          sudo apt-get -y install --no-install-recommends \
+            clang-21 lld-21 libclang-rt-21-dev llvm-21
+          sudo apt-get -y install g++-14 libgtk-3-dev libx11-xcb-dev ninja-build cmake libfontconfig1-dev libxtst-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev libcurl4-openssl-dev \
+            libx11-dev libxext-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxss-dev libxkbcommon-dev libxfixes-dev
+
+          rm -rf ~/apt-lists
+          mkdir -p ~/apt-archives ~/apt-lists
+          sudo cp -n /var/cache/apt/archives/*.deb ~/apt-archives/ 2>/dev/null || true
+          sudo find /var/lib/apt/lists -maxdepth 1 -type f ! -name lock \
+            -exec cp -a {} ~/apt-lists/ \;
+          sudo chown -R "$(id -u):$(id -g)" ~/apt-archives ~/apt-lists
+          ls ~/apt-archives/*.deb > /dev/null 2>&1 || echo "::warning::no .debs staged, apt cache will save empty"
+
+          # Download linuxdeploy if not cached.
+          if [ '${{ steps.cache-linuxdeploy.outputs.cache-hit }}' != 'true' ]; then
+            mkdir -p ~/linuxdeploy
+            wget -q https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage -O ~/linuxdeploy/linuxdeploy
+            wget -q https://github.com/linuxdeploy/linuxdeploy-plugin-appimage/releases/download/continuous/linuxdeploy-plugin-appimage-x86_64.AppImage -O ~/linuxdeploy/linuxdeploy-plugin-appimage
+            chmod +x ~/linuxdeploy/linuxdeploy ~/linuxdeploy/linuxdeploy-plugin-appimage
+          fi
+          echo "$HOME/linuxdeploy" >> $GITHUB_PATH
+
+          # Update submodules. Skip DirectX-Headers, which only Windows uses.
+          # Also skip MoltenVK, SPIRV-Cross, cereal, spirv2air and metal-cpp,
+          # which only macOS uses.
+          git submodule update --init --depth=1 -j$(getconf _NPROCESSORS_ONLN) \
+            $(grep -oE 'path = .+' .gitmodules | sed 's/path = //' \
+              | grep -v -e 'third_party/DirectX-Headers' \
+                -e 'third_party/MoltenVK' -e 'third_party/SPIRV-Cross' \
+                -e 'third_party/cereal' -e 'third_party/spirv2air' \
+                -e 'third_party/metal-cpp')
+
+          # Fetch data repos (game-patches)
+          ./xenia-build.py fetchdata
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.10
+      - name: Build
+        env:
+          CC: clang-21
+          CXX: clang++-21
+          SCCACHE_GHA_ENABLED: "true"
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          XE_BUILD_VERSION: ${{ inputs.version }}
+        run: ./xenia-build.py build --config=Release
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
+      - name: Prepare artifacts
+        id: prepare_artifacts
+        run: |
+          binary=build/bin/Linux/Release/xenia_edge
+          if [ $(stat -c%s $binary) -le 100000 ]; then
+            echo "::error::Binary is too small."
+          fi
+          chmod +x $binary
+          mkdir -p artifacts/xenia_edge
+
+          # Install icons with proper naming for linuxdeploy
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/16x16/apps
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/32x32/apps
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/48x48/apps
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/64x64/apps
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/128x128/apps
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/256x256/apps
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/512x512/apps
+          mkdir -p artifacts/xenia_edge/usr/share/icons/hicolor/1024x1024/apps
+
+          cp assets/icon/16.png artifacts/xenia_edge/usr/share/icons/hicolor/16x16/apps/xenia_edge.png
+          cp assets/icon/32.png artifacts/xenia_edge/usr/share/icons/hicolor/32x32/apps/xenia_edge.png
+          cp assets/icon/48.png artifacts/xenia_edge/usr/share/icons/hicolor/48x48/apps/xenia_edge.png
+          cp assets/icon/64.png artifacts/xenia_edge/usr/share/icons/hicolor/64x64/apps/xenia_edge.png
+          cp assets/icon/128.png artifacts/xenia_edge/usr/share/icons/hicolor/128x128/apps/xenia_edge.png
+          cp assets/icon/256.png artifacts/xenia_edge/usr/share/icons/hicolor/256x256/apps/xenia_edge.png
+          cp assets/icon/512.png artifacts/xenia_edge/usr/share/icons/hicolor/512x512/apps/xenia_edge.png
+          cp assets/icon/1024.png artifacts/xenia_edge/usr/share/icons/hicolor/1024x1024/apps/xenia_edge.png
+
+          mkdir -p artifacts/xenia_edge/usr/bin
+
+          ~/linuxdeploy/linuxdeploy --appdir artifacts/xenia_edge \
+            --executable $binary \
+            --desktop-file assets/xenia_edge.desktop \
+            --icon-file assets/icon/256.png \
+            --output appimage
+
+          # linuxdeploy creates the AppImage in the current directory
+          # Find and rename it to a standard name
+          appimage_file=$(ls -1 *.AppImage | head -n1)
+          if [ -z "$appimage_file" ]; then
+            echo "::error::AppImage file not found after linuxdeploy"
+            exit 1
+          fi
+
+          # Create final artifacts directory and move the AppImage there
+          mkdir -p artifacts/release
+          mv "$appimage_file" artifacts/release/xenia_edge.AppImage
+          chmod +x artifacts/release/xenia_edge.AppImage
+
+          # Also copy LICENSE
+          cp LICENSE artifacts/release/
+      - name: Upload xenia edge artifacts
+        if: steps.prepare_artifacts.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: xenia_edge_linux
+          path: artifacts/release
+          if-no-files-found: error
+
+  build-macos-arm64:
+    name: Build macOS ARM64
+    needs: lint
+    runs-on: macos-26
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Cache Slang
+        id: cache-slang
+        uses: actions/cache@v5
+        with:
+          path: .slang
+          # Keep in sync with SLANG_VERSION in xenia-build.py.
+          key: ${{ runner.os }}-${{ runner.arch }}-slang-2026.8
+
+      - name: Download Slang
+        if: steps.cache-slang.outputs.cache-hit != 'true'
+        run: ./xenia-build.py slang
+
+      - name: Setup
+        # retry.yml re-runs the job when this times out.
+        timeout-minutes: 10
+        run: |
+          # Update submodules. Skip DirectX-Headers, which only Windows uses.
+          # Also skip xbyak, which only x64 builds use.
+          git submodule update --init --depth=1 -j$(sysctl -n hw.ncpu) \
+            $(grep -oE 'path = .+' .gitmodules | sed 's/path = //' \
+              | grep -v -e 'third_party/DirectX-Headers' -e 'third_party/xbyak$')
+
+          # wxWidgets has nested submodules (pcre, libpng, ...) needed when
+          # building from vendored source.
+          git submodule update --init --recursive --depth=1 \
+            -j$(sysctl -n hw.ncpu) third_party/wxWidgets
+
+          # Fetch data repos (game-patches)
+          ./xenia-build.py fetchdata
+
+      - name: Install Metal Toolchain
+        # Apple's MobileAsset catalog fetch is flaky; retry with backoff. A
+        # download can also report success and leave `metal` missing.
+        run: |
+          for attempt in 1 2 3 4 5; do
+            if sudo xcodebuild -downloadComponent MetalToolchain &&
+                xcrun -sdk macosx metal --version; then
+              exit 0
+            fi
+            if [ $attempt -lt 5 ]; then
+              delay=$((attempt * 30))
+              echo "::warning::MetalToolchain install attempt $attempt failed; retrying in ${delay}s"
+              sleep $delay
+            fi
+          done
+          echo "::error::MetalToolchain install failed after 5 attempts"
+          exit 1
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.10
+      - name: Build
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          XE_BUILD_VERSION: ${{ inputs.version }}
+        run: ./xenia-build.py build --config=Release --target=xenia-app
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
+
+      - name: Prepare artifacts
+        id: prepare_artifacts
+        run: |
+          app_bundle="build/bin/macOS/Release/Xenia-edge.app"
+          if [ ! -d "$app_bundle" ]; then
+            echo "::error::App bundle not found at $app_bundle"
+            ls -la build/bin/macOS/Release/ 2>&1 || true
+            exit 1
+          fi
+          main_exe="$app_bundle/Contents/MacOS/Xenia-edge"
+          if [ "$(stat -f%z "$main_exe")" -le 100000 ]; then
+            echo "::error::$main_exe is too small."
+            exit 1
+          fi
+          # Confirm we actually produced an arm64 binary (not x86_64).
+          if ! file "$main_exe" | grep -q "arm64"; then
+            echo "::error::$main_exe is not arm64:"
+            file "$main_exe"
+            exit 1
+          fi
+
+          # DMG with an Applications symlink for drag-install UX.
+          mkdir -p dmg_contents
+          cp -R "$app_bundle" dmg_contents/
+          cp LICENSE dmg_contents/
+          ln -s /Applications dmg_contents/Applications
+
+          mkdir -p artifacts/release
+          hdiutil create -volname "Xenia-edge" \
+            -srcfolder dmg_contents -ov -format UDZO \
+            artifacts/release/xenia_edge_macos.dmg
+          rm -rf dmg_contents
+
+      - name: Upload xenia edge macOS artifacts
+        if: steps.prepare_artifacts.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: xenia_edge_macos
+          path: artifacts/release
+          if-no-files-found: error
+
+  build-windows:
+    name: Build Windows
+    needs: lint
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: write
+    env:
+      POWERSHELL_TELEMETRY_OPTOUT: 1
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          submodules: false
+
+      - name: Cache Slang
+        id: cache-slang
+        uses: actions/cache@v5
+        with:
+          path: .slang
+          # Keep in sync with SLANG_VERSION in xenia-build.py.
+          key: ${{ runner.os }}-${{ runner.arch }}-slang-2026.8
+
+      - name: Download Slang
+        if: steps.cache-slang.outputs.cache-hit != 'true'
+        run: python xenia-build.py slang
+
+      - name: Disable Defender scanning for build paths
+        run: |
+          Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE"
+          Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP"
+        shell: pwsh
+
+      - name: Setup
+        # retry.yml re-runs the job when this times out.
+        timeout-minutes: 10
+        run: |
+          # Verify FXC is available (from Windows SDK)
+          $fxcPaths = Get-ChildItem -Path "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\fxc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName
+          if ($fxcPaths) {
+            $fxcPath = $fxcPaths[-1].FullName
+            echo "FXC found at: $fxcPath"
+          } else {
+            echo "Warning: fxc.exe not found in Windows SDK"
+          }
+
+          # Update submodules. Skip MoltenVK, SPIRV-Cross, cereal, spirv2air and
+          # metal-cpp, which only macOS uses.
+          $skipped = 'third_party/MoltenVK', 'third_party/SPIRV-Cross',
+            'third_party/cereal', 'third_party/spirv2air', 'third_party/metal-cpp'
+          $submodules = (Select-String -CaseSensitive '(?<=path = ).+' .gitmodules).Matches.Value |
+            Where-Object { $_ -notin $skipped }
+          git submodule update --init --depth=1 -j $env:NUMBER_OF_PROCESSORS $submodules
+          # wxWidgets needs its own nested submodules (pcre, libpng, ...) when
+          # building from source on Windows.
+          git submodule update --init --recursive --depth=1 -j $env:NUMBER_OF_PROCESSORS third_party/wxWidgets
+
+          # Fetch data repos (game-patches)
+          python xenia-build.py fetchdata
+
+      - name: Setup sccache
+        uses: mozilla-actions/sccache-action@v0.0.10
+      - name: Build
+        env:
+          SCCACHE_GHA_ENABLED: "true"
+          CMAKE_C_COMPILER_LAUNCHER: sccache
+          CMAKE_CXX_COMPILER_LAUNCHER: sccache
+          XE_BUILD_VERSION: ${{ inputs.version }}
+        run: python xenia-build.py build --config=Release --target=xenia-app
+      - name: sccache stats
+        if: always()
+        run: sccache --show-stats
+      - name: Prepare artifacts
+        id: prepare_artifacts
+        run: |
+          $binary = 'build\bin\Windows\Release\xenia_edge.exe'
+          if ((get-item $binary).Length -le 100000) {
+            echo "::error::$binary is too small."
+          }
+          robocopy . build\bin\Windows\Release LICENSE /r:0 /w:0
+          # Copy all files and directories next to the binary, excluding
+          # build intermediates.
+          robocopy build\bin\Windows\Release artifacts\xenia_edge /MIR /r:0 /w:0 /XF *.lib *.idb *.exp
+          If ($LastExitCode -le 7) { echo "LastExitCode = $LastExitCode";$LastExitCode = 0 }
+      - name: Upload xenia edge artifacts
+        if: steps.prepare_artifacts.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: xenia_edge_windows
+          path: artifacts\xenia_edge
+          if-no-files-found: error
+
+  # Each platform publishes as soon as its build is done, the first one creates
+  # the release.
+  publish-linux:
+    name: Publish Linux
+    needs: build-linux
+    if: inputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: xenia_edge_linux
+          path: linux_artifacts
+      - name: Publish
+        run: |
+          mv linux_artifacts/xenia_edge.AppImage xenia_edge_${TAG}_linux.AppImage
+          bash .github/scripts/publish-release.sh xenia_edge_${TAG}_linux.AppImage
+
+  publish-macos-arm64:
+    name: Publish macOS ARM64
+    needs: build-macos-arm64
+    if: inputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: xenia_edge_macos
+          path: macos_artifacts
+      - name: Publish
+        run: |
+          mv macos_artifacts/xenia_edge_macos.dmg xenia_edge_${TAG}_macos.dmg
+          bash .github/scripts/publish-release.sh xenia_edge_${TAG}_macos.dmg
+
+  publish-windows:
+    name: Publish Windows
+    needs: build-windows
+    if: inputs.version != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          name: xenia_edge_windows
+          path: windows_artifacts
+      - name: Publish
+        run: |
+          cd windows_artifacts
+          7z a ../xenia_edge_${TAG}_windows.zip * -xr!'*.pdb' -mx9 -bb3
+          cd ..
+          bash .github/scripts/publish-release.sh xenia_edge_${TAG}_windows.zip
