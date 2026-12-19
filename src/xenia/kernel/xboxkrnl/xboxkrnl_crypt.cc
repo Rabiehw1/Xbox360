@@ -14,6 +14,7 @@
 
 #include "xenia/base/logging.h"
 #include "xenia/base/platform.h"
+#include "xenia/base/player_keys.h"
 #include "xenia/cpu/xex_module.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
@@ -68,10 +69,10 @@ static constexpr uint8_t key14[] = {'0', '1', '2', '3', '4', '5',
 static constexpr uint8_t key15[] = {'0', '1', '2', '3', '4', '5',
                                     '6', '7', '8', '9', '1', '0'};  // string
 
-// Retail key 0x19
-static constexpr uint8_t key19[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                    0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                                    0x00, 0x00, 0x00, 0x00};
+// Key 0x19 (the roamable obfuscation key) is Microsoft's secret and not part
+// of Waternoose. It comes from the player's keys.txt and is all zeros
+// otherwise, which keeps saves made in Waternoose readable in Waternoose but
+// not saves copied from a console.
 
 // Pirs Public Key
 struct XECRYPT_RSAPUB_2048 {
@@ -264,9 +265,12 @@ std::map<uint32_t, std::tuple<uint32_t, uint32_t>> X_Key_Properties = {
     {CARDEA_CERTIFICATE, {0x1EE8, 0x2108}},
 };
 
+// The per-console key obfuscation key differs on every console, so any value
+// works as long as it stays the same: this one is the first 16 bytes of
+// SHA-256("Waternoose key obfuscation key").
 static const uint8_t xe_key_obfuscation_key[16] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    0x41, 0x6D, 0x13, 0x99, 0x47, 0x24, 0x98, 0xD5,
+    0x29, 0xD0, 0x55, 0xF5, 0x6B, 0xA3, 0x28, 0xDE};
 
 #pragma pack(push, 1)
 struct XE_CONSOLE_ID {
@@ -719,12 +723,13 @@ dword_result_t XeKeysGetMediaID_entry(lpvoid_t media_id_ptr) {
 }
 DECLARE_XBOXKRNL_EXPORT1(XeKeysGetMediaID, kNone, kImplemented);
 
-// The per-console obfuscation key (0x17) differs on every console. Like the key
-// obfuscation key above it is one of our own. Data a title protects with it
+// The per-console obfuscation key differs on every console. Like the key
+// obfuscation key above it is one of our own: the first 16 bytes of
+// SHA-256("Waternoose console obfuscation key"). Data a title protects with it
 // only has to come back the same on this emulator.
 static const uint8_t xe_console_obfuscation_key[16] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+    0xD6, 0x1A, 0xCE, 0x27, 0xDC, 0x5E, 0xE7, 0xBB,
+    0xDC, 0x69, 0x42, 0xDA, 0xE2, 0x36, 0xF8, 0xF2};
 
 // The keys the key numbered calls (XeKeysHmacSha, XeKeysAesCbc) can use, or
 // nullptr for one we don't have.
@@ -733,7 +738,7 @@ static const uint8_t* GetKeysKey(uint32_t key_num) {
     case CONSOLE_OBFUSCATION_KEY:
       return xe_console_obfuscation_key;
     case ROAMABLE_OBFUSCATION_KEY:
-      return key19;
+      return xe::player_keys::Get(xe::player_keys::Key::kRoamableObfuscation);
     default:
       return nullptr;
   }

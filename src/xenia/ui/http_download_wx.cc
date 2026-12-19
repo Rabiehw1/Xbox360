@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include "xenia/base/product.h"
 #include "xenia/ui/http_download.h"
 
 #include <chrono>
@@ -111,7 +112,8 @@ HttpDownloader::HttpDownloader() {
   }
   session_ = std::make_unique<wxWebSessionSync>(wxWebSessionSync::New());
   if (session_->IsOpened()) {
-    session_->AddCommonHeader("User-Agent", "xenia-edge");
+    session_->AddCommonHeader("User-Agent",
+                              std::string(xe::product::kFileName));
   }
 }
 
@@ -174,7 +176,7 @@ DownloadResult DownloadFile(
     XELOGE("Download: no HTTP session");
     return DownloadResult::kFailed;
   }
-  session.AddCommonHeader("User-Agent", "xenia-edge");
+  session.AddCommonHeader("User-Agent", std::string(xe::product::kFileName));
   // Declared before the request so it outlives the events sent to it.
   wxEvtHandler handler;
   wxWebRequest request =

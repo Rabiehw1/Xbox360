@@ -301,7 +301,8 @@ class XexModule : public xe::cpu::Module {
   // next region with its descriptor.
   bool PageDigestsMatch() const;
 
-  int ReadImage(const void* xex_addr, size_t xex_length, const uint8_t* key);
+  int ReadImage(const void* xex_addr, size_t xex_length, const uint8_t* key,
+                bool dev_kit);
   bool AllocImage(uint32_t size);
   void ReleaseImage();
   int ReadImageUncompressed(const void* xex_addr, size_t xex_length);

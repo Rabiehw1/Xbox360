@@ -20,6 +20,7 @@
 #include <thread>
 
 #include "xenia/base/logging.h"
+#include "xenia/base/product.h"
 #include "xenia/base/threading.h"
 #include "xenia/net/xnet_secure.h"
 
@@ -48,7 +49,8 @@ constexpr auto kRetry = std::chrono::minutes(1);
 constexpr auto kRediscovery = std::chrono::minutes(10);
 // Other external ports tried when the router gave ours to another machine.
 constexpr int kOtherPorts = 3;
-constexpr char kDescription[] = "Xenia Edge";
+// Null-terminated: kName is a string literal.
+constexpr const char* kDescription = xe::product::kName.data();
 // UPnP errors.
 constexpr int kConflictInMappingEntry = 718;
 constexpr int kOnlyPermanentLeasesSupported = 725;

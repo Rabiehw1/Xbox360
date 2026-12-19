@@ -143,20 +143,20 @@ bool VulkanLoaderPresent(const std::filesystem::path& vulkan_dir) {
 bool AskYesNo(const wxString& message) {
   // Unattended, nobody can agree to a download and install.
   if (xe::IsUnattended()) {
-    LogUIElement("message box", "Xenia", message.utf8_string());
+    LogUIElement("message box", "Waternoose", message.utf8_string());
     XELOGI("Unattended: dismissed message box with No");
     return false;
   }
-  return MessageBoxW(nullptr, message.wc_str(), L"Xenia",
+  return MessageBoxW(nullptr, message.wc_str(), L"Waternoose",
                      MB_YESNO | MB_ICONWARNING | MB_TASKMODAL) == IDYES;
 }
 
 void ShowError(const wxString& message) {
   if (xe::IsUnattended()) {
-    LogUIElement("message box", "Xenia", message.utf8_string());
+    LogUIElement("message box", "Waternoose", message.utf8_string());
     return;
   }
-  MessageBoxW(nullptr, message.wc_str(), L"Xenia",
+  MessageBoxW(nullptr, message.wc_str(), L"Waternoose",
               MB_OK | MB_ICONERROR | MB_TASKMODAL);
 }
 
@@ -474,7 +474,20 @@ bool EnsureVulkanLoader(const std::filesystem::path& vulkan_dir) {
 }
 #endif
 
+// True when release packages carry the runtime next to the executable. Windows
+// loads DLLs from the executable's folder first, so those copies, made by the
+// toolset that built this binary, are the ones in use whatever is installed.
+bool AppLocalVCRuntimePresent() {
+  const std::filesystem::path folder = xe::filesystem::GetExecutableFolder();
+  std::error_code ec;
+  return std::filesystem::exists(folder / "vcruntime140.dll", ec) &&
+         std::filesystem::exists(folder / "msvcp140.dll", ec);
+}
+
 bool EnsureVCRuntime() {
+  if (AppLocalVCRuntimePresent()) {
+    return true;
+  }
   VCRuntimeStatus status = QueryVCRuntime();
   if (status.up_to_date) {
     return true;
@@ -495,9 +508,9 @@ bool EnsureVCRuntime() {
       status.installed
           ? wxString::Format(
                 _("The installed Microsoft Visual C++ runtime %u.%u.%u is "
-                  "older "
-                  "than the %u.%u this build of Xenia requires. Download the "
-                  "latest from Microsoft now (~25 MB) and install?"),
+                  "older than the %u.%u this build of Waternoose requires. "
+                  "Download the latest from Microsoft now (~25 MB) and "
+                  "install?"),
                 unsigned(status.major), unsigned(status.minor),
                 unsigned(status.bld), unsigned(kVCRuntimeMinMajor),
                 unsigned(kVCRuntimeMinMinor))
@@ -581,7 +594,7 @@ bool EnsureVCRuntime() {
   // Only reached if the relaunch couldn't be started.
   ShowError(
       _("Installed the Microsoft Visual C++ runtime, but couldn't restart "
-        "automatically. Please restart Xenia."));
+        "automatically. Please restart Waternoose."));
   return false;
 }
 

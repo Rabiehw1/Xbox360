@@ -272,7 +272,6 @@ class EmulatorWindow {
   void ToggleDebugSettingsDialog();
   void ToggleContextMenu(bool use_cursor_position = true);
   void ShowCompatibility();
-  void ShowLiveSessions();
   void ShowFAQ();
   void ShowBuildCommit();
   void ShowAbout();

@@ -23,6 +23,7 @@
 #include "xenia/base/math.h"
 #include "xenia/base/memory.h"
 #include "xenia/base/pe_image.h"
+#include "xenia/base/player_keys.h"
 
 #include "xenia/cpu/cpu_flags.h"
 #include "xenia/cpu/export_resolver.h"
@@ -55,18 +56,16 @@ UPDATE_from_bool(enable_early_precompilation, 2026, 9, 14, 13, false);
 
 DECLARE_bool(allow_plugins);
 
-static constexpr uint8_t xe_xex1_retail_key[16] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static constexpr uint8_t xe_xex1_devkit_key[16] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static constexpr uint8_t xe_xex2_retail_key[16] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-static constexpr uint8_t xe_xex2_devkit_key[16] = {
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+// Microsoft's secret XEX keys are not part of Waternoose: the player supplies
+// their own in keys.txt (xenia/base/player_keys.h). Without them only games
+// whose executables are already decrypted start. The XEX2 devkit key is all
+// zeros on the console too.
+using xe::player_keys::Key;
+static constexpr uint8_t xe_xex2_devkit_key[16] = {};
+
+static const uint8_t* Xex2RetailKey() {
+  return xe::player_keys::Get(Key::kXex2Retail);
+}
 
 void aes_decrypt_buffer(const uint8_t* session_key, const uint8_t* input_buffer,
                         const size_t input_size, uint8_t* output_buffer,
@@ -87,7 +86,7 @@ namespace cpu {
 using xe::kernel::KernelState;
 
 void DecryptXex2ImageKey(const uint8_t* encrypted_key, uint8_t* key) {
-  aes_decrypt_buffer(xe_xex2_retail_key, encrypted_key, 16, key, 16);
+  aes_decrypt_buffer(Xex2RetailKey(), encrypted_key, 16, key, 16);
 }
 
 XexModule::XexModule(Processor* processor, KernelState* kernel_state)
@@ -344,7 +343,7 @@ static bool ReadSessionKey(std::span<const uint8_t> headers, bool dev_kit,
   if (header->magic != kXEX2Signature || key_offset + 0x10 > headers.size()) {
     return false;
   }
-  aes_decrypt_buffer(dev_kit ? xe_xex2_devkit_key : xe_xex2_retail_key,
+  aes_decrypt_buffer(dev_kit ? xe_xex2_devkit_key : Xex2RetailKey(),
                      headers.data() + key_offset, 0x10, session_key, 0x10);
   return true;
 }
@@ -520,7 +519,7 @@ int XexModule::ApplyPatch(XexModule* module) {
 
   // Header patch updated the base XEX key, need to redecrypt it
   aes_decrypt_buffer(
-      module->is_dev_kit_ ? xe_xex2_devkit_key : xe_xex2_retail_key,
+      module->is_dev_kit_ ? xe_xex2_devkit_key : Xex2RetailKey(),
       reinterpret_cast<const uint8_t*>(module->xex_security_info()->aes_key),
       16, module->session_key_, 16);
 
@@ -689,12 +688,12 @@ bool XexModule::has_code() const {
 }
 
 int XexModule::ReadImage(const void* xex_addr, size_t xex_length,
-                         const uint8_t* key) {
+                         const uint8_t* key, bool dev_kit) {
   if (!opt_file_format_info()) {
     return 1;
   }
 
-  is_dev_kit_ = key[0] == 0x00;
+  is_dev_kit_ = dev_kit;
 
   if (is_patch()) {
     // Make a copy of patch data for other XEX's to use with ApplyPatch()
@@ -1192,35 +1191,45 @@ bool XexModule::Load(const std::string_view name, const std::string_view path,
   name_ = name;
   path_ = path;
 
-  // Load in the XEX basefile
-  // We'll try using both XEX2 keys to see if any give a valid PE
-  int result_code = ReadImage(xex_addr, xex_length, xe_xex2_retail_key);
-  if (result_code) {
-    XELOGW("XEX load failed with code {}, trying with devkit encryption key...",
-           result_code);
-
-    result_code = ReadImage(xex_addr, xex_length, xe_xex2_devkit_key);
-    if (result_code) {
-      XELOGE(
-          "XEX load failed with code {}, trying with xex1 retail encryption "
-          "key...",
-          result_code);
-
-      result_code = ReadImage(xex_addr, xex_length, xe_xex1_retail_key);
-      if (result_code) {
-        XELOGE(
-            "XEX load failed with code {}, trying with xex1 devkit encryption "
-            "key...",
-            result_code);
-
-        result_code = ReadImage(xex_addr, xex_length, xe_xex1_devkit_key);
-        if (result_code) {
-          XELOGE("XEX load failed with code {}", result_code);
-          ReleaseImage();
-          return false;
-        }
-      }
+  // Load in the XEX basefile. An unencrypted image loads with any key; an
+  // encrypted one needs the player's key for its kind, so only those are tried.
+  struct Attempt {
+    const uint8_t* key;
+    bool dev_kit;
+    bool available;
+    const char* name;
+  };
+  const Attempt attempts[] = {
+      {Xex2RetailKey(), false, true, "xex2 retail"},
+      {xe_xex2_devkit_key, true, true, "xex2 devkit"},
+      {xe::player_keys::Get(Key::kXex1Retail), false,
+       xe::player_keys::Has(Key::kXex1Retail), "xex1 retail"},
+      {xe::player_keys::Get(Key::kXex1Devkit), true,
+       xe::player_keys::Has(Key::kXex1Devkit), "xex1 devkit"},
+  };
+  int result_code = -1;
+  for (const Attempt& attempt : attempts) {
+    if (!attempt.available) {
+      continue;
     }
+    result_code = ReadImage(xex_addr, xex_length, attempt.key, attempt.dev_kit);
+    if (!result_code) {
+      break;
+    }
+    XELOGW("XEX load with the {} key failed with code {}", attempt.name,
+           result_code);
+  }
+  if (result_code) {
+    const auto* format = opt_file_format_info();
+    if (format && format->encryption_type == XEX_ENCRYPTION_NORMAL &&
+        !xe::player_keys::Has(Key::kXex2Retail)) {
+      XELOGE(
+          "{} is encrypted and keys.txt has no xex2_retail_key. Decrypt the "
+          "game first, or add your own key (see README)",
+          name);
+    }
+    ReleaseImage();
+    return false;
   }
 
   // Note: caller will have to call LoadContinue once it's determined whether a

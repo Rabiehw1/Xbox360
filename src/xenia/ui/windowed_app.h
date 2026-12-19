@@ -63,6 +63,11 @@ class WindowedApp {
   // will be initialized with the launch arguments. Returns whether the app has
   // been initialized successfully (otherwise platform-specific code must call
   // OnDestroy and refuse to continue running the app).
+  // Answers a command-line request for information (such as --version) by
+  // printing it. Called after the command line is parsed and before logging,
+  // config or any window; returning true ends the process with success.
+  virtual bool PrintInformation() { return false; }
+
   virtual bool OnInitialize() = 0;
   // See OnDestroy for more info.
   void InvokeOnDestroy() {

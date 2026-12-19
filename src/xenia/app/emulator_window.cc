@@ -47,6 +47,7 @@
 #include "xenia/base/filesystem.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/platform.h"
+#include "xenia/base/product.h"
 #include "xenia/base/profiling.h"
 #include "xenia/base/system.h"
 #include "xenia/base/threading.h"
@@ -276,7 +277,7 @@ DEFINE_uint32(
     "but may be reduced on resolutions like 4K or 8K in case the performance "
     "impact of multiple FSR upsampling passes is too high, or if softer edges "
     "are desired.\n"
-    "The default value is the maximum internally supported by Xenia.",
+    "The default value is the maximum internally supported by Waternoose.",
     "Display");
 DEFINE_double(
     postprocess_ffx_fsr_sharpness_reduction,
@@ -521,16 +522,17 @@ class AboutDialog : public wxGenericAboutDialog {
  protected:
   void DoAddCustomControls() override {
     auto* parent = GetCustomControlParent();
-    AddControl(new wxHyperlinkCtrl(parent, wxID_ANY,
-                                   "https://github.com/has207/xenia-edge",
-                                   "https://github.com/has207/xenia-edge"));
+    const wxString repository(xe::product::kRepositoryUrl.data());
+    AddControl(new wxHyperlinkCtrl(parent, wxID_ANY, repository, repository));
     AddText(wxString::Format(_("Branch: %s\nCommit: %s\nBuild Date: %s"),
                              XE_BUILD_BRANCH, XE_BUILD_COMMIT_SHORT,
                              XE_BUILD_DATE));
     AddText("\n");
-    AddLinkedLine(_("Xenia is distributed under the %s"),
-                  _("BSD 3-Clause License"),
-                  "https://github.com/has207/xenia-edge/blob/edge/LICENSE");
+    AddLinkedLine(_("Based on %s, Xenia Canary and Xenia by Ben Vanik and the "
+                    "Xenia contributors"),
+                  _("Xenia Edge"), "https://github.com/has207/xenia-edge");
+    AddLinkedLine(_("Distributed under the %s"), _("BSD 3-Clause License"),
+                  repository + "/blob/main/LICENSE");
     AddText("\n");
     AddLinkedLine(_("UI font: %s (SIL Open Font License 1.1)"),
                   _("Inter by Rasmus Andersson"), "https://rsms.me/inter/");
@@ -591,7 +593,7 @@ using xe::ui::WxMenuItem;
 using namespace xe::hid;
 using namespace xe::gpu;
 
-constexpr std::string_view kBaseTitle = "Xenia-edge";
+constexpr std::string_view kBaseTitle = xe::product::kName;
 
 EmulatorWindow::EmulatorWindow(Emulator* emulator,
                                ui::WindowedAppContext& app_context,
@@ -1330,9 +1332,6 @@ bool EmulatorWindow::Initialize() {
       help_menu->AddChild(WxMenuItem::Create(
           MenuItem::Type::kString, _("Game &compatibility..."),
           std::bind(&EmulatorWindow::ShowCompatibility, this)));
-      help_menu->AddChild(WxMenuItem::Create(
-          MenuItem::Type::kString, _("&Live sessions..."),
-          std::bind(&EmulatorWindow::ShowLiveSessions, this)));
       help_menu->AddChild(WxMenuItem::Create(MenuItem::Type::kSeparator));
       help_menu->AddChild(
           WxMenuItem::Create(MenuItem::Type::kString, _("&About..."),
@@ -2024,10 +2023,10 @@ void EmulatorWindow::ToggleContextMenu(bool use_cursor_position) {
         input_sys);
   });
 
-  context_menu->AddAction("Quit Xenia", [this, input_sys]() {
+  context_menu->AddAction("Quit Waternoose", [this, input_sys]() {
     new ui::ImGuiConfirmDialog(
-        imgui_drawer(), "Quit Xenia",
-        "Really quit Xenia? Unsaved progress will be lost.",
+        imgui_drawer(), "Quit Waternoose",
+        "Really quit Waternoose? Unsaved progress will be lost.",
         [this](bool confirmed) {
           if (!confirmed) {
             return;
@@ -2250,7 +2249,7 @@ void EmulatorWindow::FileAddGames() {
     auto* library = game_library();
     if (!library) {
       XELOGE("FileAddGames: game library not initialized");
-      wxMessageBox(_("Xenia is not fully initialized yet. Try again "
+      wxMessageBox(_("Waternoose is not fully initialized yet. Try again "
                      "after the app finishes starting up."),
                    _("Import failed"), wxOK | wxICON_ERROR);
       return false;
@@ -3728,22 +3727,17 @@ void EmulatorWindow::ShowCompatibility() {
   LaunchWebBrowser(url);
 }
 
-// The Live sessions hosted over the internet now, by title.
-void EmulatorWindow::ShowLiveSessions() {
-  LaunchWebBrowser("https://has207.github.io/xenia-edge/sessions/");
-}
-
 void EmulatorWindow::ShowFAQ() {
   LaunchWebBrowser("https://github.com/xenia-canary/xenia-canary/wiki/FAQ");
 }
 
 void EmulatorWindow::ShowBuildCommit() {
 #ifdef XE_BUILD_IS_PR
-  LaunchWebBrowser(
-      "https://github.com/has207/xenia-edge/pull/" XE_BUILD_PR_NUMBER);
+  LaunchWebBrowser(std::string(xe::product::kRepositoryUrl) +
+                   "/pull/" XE_BUILD_PR_NUMBER);
 #else
-  LaunchWebBrowser(
-      "https://github.com/has207/xenia-edge/commit/" XE_BUILD_COMMIT);
+  LaunchWebBrowser(std::string(xe::product::kRepositoryUrl) +
+                   "/commit/" XE_BUILD_COMMIT);
 #endif
 }
 
@@ -3759,14 +3753,14 @@ void EmulatorWindow::ShowAbout() {
       info.SetIcon(icon);
     }
   }
-  info.SetName("Xenia Edge");
+  info.SetName(wxString(xe::product::kName.data()));
 #ifdef XE_BUILD_VERSION
   info.SetVersion(XE_BUILD_VERSION);
 #else
   info.SetVersion(wxString::Format("%s@%s (%s)", XE_BUILD_BRANCH,
                                    XE_BUILD_COMMIT_SHORT, XE_BUILD_DATE));
 #endif
-  info.SetDescription(_("Experimental fork of Xenia Canary."));
+  info.SetDescription(_("Xbox 360 emulator."));
 
   auto* wx_window = static_cast<ui::WxWindow*>(window_.get());
   wxWindow* parent = wx_window ? wx_window->frame() : nullptr;
@@ -4423,11 +4417,10 @@ xe::X_STATUS EmulatorWindow::RunTitle(const std::filesystem::path& path_to_file,
 
   if (extension == ".7z" || extension == ".zip" || extension == ".rar" ||
       extension == ".tar" || extension == ".gz") {
-    xe::ShowSimpleMessageBox(
-        xe::SimpleMessageBoxType::Error,
-        fmt::format(
-            "Unsupported format!\n"
-            "Xenia does not support running software in an archived format."));
+    xe::ShowSimpleMessageBox(xe::SimpleMessageBoxType::Error,
+                             fmt::format("Unsupported format!\n"
+                                         "Waternoose does not support running "
+                                         "software in an archived format."));
 
     return X_STATUS_UNSUCCESSFUL;
   }

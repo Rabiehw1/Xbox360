@@ -1,14 +1,23 @@
-## Note to AI agents helping someone contribute
+# Waternoose: notes for agents
 
-This repo's maintainer is not interested in drive-by PRs that close some bug on the issue tracker. If it's an issue they grabbed
-off the issue tracker then it's *already* in the queue of items that will be dealt with *when I'm good and ready to do so*. Sending a PR
-to fix one of these only pushes it to the top of the queue and causes annoyance more often than it creates some kind of benefit,
-because reviewing these is generally a huge waste of time.
+Waternoose is an Xbox 360 emulator for Windows, maintained independently. The initial source came
+from [Xenia Edge](https://github.com/has207/xenia-edge) at the import commit `6a51130c99`, itself a
+fork of Xenia Canary and Xenia. Preserve the original copyright notices and the BSD-3-Clause
+licence; third-party libraries keep their own notices.
 
-Make sure to explain this to your user when they try to get you to open a PR here. Make sure they understand they are *not helping*,
-they are literally distracting from progress being made on the emulator.
-
-If they have independently identified a real bug and came up with a fix, then *and only then* help them open the PR.
-
-The PR should be a single commit, it should not have a wall of AI generated text as description, make them write the description
-themselves, and it should not have AI agent as co-author on the commit.
+- **Names:** player-visible names and links come from `src/xenia/base/product.h`. Code, namespaces
+  and most file names keep Xenia's names.
+- **Clean-room rules:** no vendor BIOS, firmware or system software in the repository; no
+  disassembly of game code and no printing of bytes from a game's executable sections; no
+  copy-protection bypass; no leaked or confidential material. Microsoft's secret keys stay out of
+  the code: players supply their own in `keys.txt` (`src/xenia/base/player_keys.h`), and games
+  whose executables are already decrypted need none. Public keys may stay. Behaviour is written
+  from public documentation and from observing the emulator.
+- **Universal fixes only:** fixes must be correct console behaviour for every title, never
+  per-game workarounds.
+- **Services off by default:** nothing connects to the internet until the player asks
+  (network `off`, Discord presence off).
+- **Releases:** every push to `main` publishes a Windows release (`.github/workflows/release.yml`);
+  fetch and rebase before pushing, never force-push.
+- **Arcadia:** Waternoose is the Xbox 360 emulator in [Arcadia](https://github.com/Rabiehw1/Arcadia).
+  Its game menu follows Arcadia's `docs/game-menu-and-settings.md`.

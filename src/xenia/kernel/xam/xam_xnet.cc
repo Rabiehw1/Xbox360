@@ -13,6 +13,7 @@
 #include "xenia/kernel/xam/xam_xnet.h"
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <charconv>
 #include <cstring>
@@ -44,7 +45,7 @@
 #include "xenia/net/nostr/relay_pool.h"
 #include "xenia/net/packet_transport.h"
 
-DEFINE_string(network_transport, "tunnel",
+DEFINE_string(network_transport, "off",
               "How the console's network traffic travels. \"tunnel\" sends "
               "it straight to other Xenia instances on this LAN and, through "
               "network_nostr_relays, to those in this console's Live sessions "
@@ -52,8 +53,9 @@ DEFINE_string(network_transport, "tunnel",
               "play. \"kai\" goes through an XLink Kai engine, which reaches "
               "Xbox 360 consoles and players over the internet in System Link "
               "games. It is the only way to play with real consoles, which "
-              "Live sessions can't reach. \"off\" turns "
-              "the network off for every title. While "
+              "Live sessions can't reach. \"off\", the default, turns "
+              "the network off for every title, so nothing connects to the "
+              "internet until a player chooses a network. While "
               "systemlink_cross_platform is on, titles with "
               "cross-platform System Link use the local network in place of "
               "the tunnel or Kai.",
@@ -138,23 +140,13 @@ constexpr size_t kReceiveQueueLimit = 256;
 
 // Titles with cross-platform System Link derive their broadcast keys from
 // their LAN key AES-CBC encrypted with key 0x43 and a zero IV, which only a
-// console can compute.
+// console can compute. Those values come from Microsoft's secret key, so
+// Waternoose ships none and cross-platform System Link can't reach consoles.
 struct CrossPlatformKey {
   net::Key lan_key;
   net::Key encrypted;
 };
-constexpr CrossPlatformKey kCrossPlatformKeys[] = {
-    // Lost Planet Colonies.
-    {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00},
-     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00}},
-    // Shadowrun and Aliens: Colonial Marines.
-    {{0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00},
-     {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-      0x00, 0x00, 0x00, 0x00}},
-};
+constexpr std::array<CrossPlatformKey, 0> kCrossPlatformKeys{};
 
 std::string KeyText(const net::Key& key) {
   std::string text;

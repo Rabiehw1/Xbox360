@@ -11,22 +11,21 @@
 
 #include "xenia/kernel/util/crypto_utils.h"
 
+#include "xenia/base/player_keys.h"
+
 namespace xe {
 namespace kernel {
 namespace util {
 
-uint8_t xekey_0x19[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-
-uint8_t xekey_0x19_devkit[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-                               0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
-
+// Key 0x19 is Microsoft's secret and not part of Waternoose; it comes from
+// the player's keys.txt and is all zeros otherwise (see player_keys.h).
 const uint8_t* GetXeKey(uint32_t idx, bool devkit) {
   if (idx != 0x19) {
     return nullptr;
   }
-
-  return devkit ? xekey_0x19_devkit : xekey_0x19;
+  using xe::player_keys::Key;
+  return xe::player_keys::Get(devkit ? Key::kRoamableObfuscationDevkit
+                                     : Key::kRoamableObfuscation);
 }
 
 void RC4(const uint8_t* key, uint32_t key_size_in, const uint8_t* data,

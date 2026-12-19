@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 
 #include <wx/dialog.h>
@@ -102,6 +103,10 @@ bool XeniaWxApp::OnInit() {
                                      app_->GetPositionalOptions(), nullptr)) {
     return false;
   }
+  if (app_->PrintInformation()) {
+    std::fflush(stdout);
+    std::quick_exit(EXIT_SUCCESS);
+  }
   if (xe::IsUnattended()) {
     // Windows shows no error dialog for a crash nobody is there to close.
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX |
@@ -118,6 +123,10 @@ bool XeniaWxApp::OnInit() {
 #else
   cvar::ParseLaunchArguments(g_argc, g_argv, app_->GetPositionalOptionsUsage(),
                              app_->GetPositionalOptions());
+  if (app_->PrintInformation()) {
+    std::fflush(stdout);
+    std::quick_exit(EXIT_SUCCESS);
+  }
   xe::InitializeLogging(app_->GetName());
   XELOGI("Build: "
 #ifdef XE_BUILD_VERSION

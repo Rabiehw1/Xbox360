@@ -20,12 +20,12 @@
 
 DEFINE_transient_bool(disable_ui, false,
                       "Shows no window. Needs unattended, since nobody could "
-                      "answer a dialog or close Xenia.",
+                      "answer a dialog or close Waternoose.",
                       "General");
 
 DEFINE_bool(disable_doubleclick_fullscreen, false,
             "Allows the user to disable the behavior where a fast double-click "
-            "causes Xenia to enter fullscreen mode.",
+            "causes Waternoose to enter fullscreen mode.",
             "General");
 
 #include <wx/dcclient.h>

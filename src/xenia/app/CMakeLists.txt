@@ -10,7 +10,7 @@ if(APPLE)
   # Drives the .app bundle directory name and the binary in Contents/MacOS/.
   set_target_properties(xenia-app PROPERTIES OUTPUT_NAME "Xenia-edge")
 else()
-  set_target_properties(xenia-app PROPERTIES OUTPUT_NAME "xenia_edge")
+  set_target_properties(xenia-app PROPERTIES OUTPUT_NAME "waternoose")
 endif()
 
 target_sources(xenia-app PRIVATE

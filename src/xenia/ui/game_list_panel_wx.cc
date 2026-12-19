@@ -728,7 +728,7 @@ void GameListPanel::OnItemContextMenu(int index) {
                             : wxString::FromUTF8(display_name);
         wxString message = wxString::Format(
             _("Remove %s from the list?\n\nThis only removes it from the "
-              "list in Xenia; game files on disk are kept."),
+              "list in Waternoose; game files on disk are kept."),
             name);
         int reply =
             wxMessageBox(message, _("Remove from list"),
