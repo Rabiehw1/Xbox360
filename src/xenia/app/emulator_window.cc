@@ -142,6 +142,8 @@
 #include "xenia/gpu/command_processor.h"
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/hid/input_system.h"
+#include "xenia/kernel/guest_scheduler.h"
+#include "xenia/kernel/thread_register_snapshot.h"
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/xam/content_manager.h"
@@ -2097,6 +2099,10 @@ void EmulatorWindow::PauseGuest() {
   if (!kernel_state || !paused_threads_.empty()) {
     return;
   }
+  std::vector<kernel::ThreadRegisterSnapshot> diagnostic;
+  bool complete = kernel_state->guest_scheduler()->CaptureGuestRegisters(
+      std::chrono::milliseconds(500), diagnostic);
+  XELOGI("CPU snapshot complete={} records={}", complete, diagnostic.size());
   // The game's own suspend, counted per thread, so a thread the game
   // suspended stays suspended after the menu resumes it. Host threads (the
   // GPU, audio and input workers) keep running and keep the picture up.
