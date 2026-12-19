@@ -45,23 +45,22 @@ constexpr const char* kIconArrowsRotate = "\xef\x80\xa1";
 constexpr const char* kIconFloppyDisk = "\xef\x83\x87";
 constexpr const char* kIconArrowLeft = "\xef\x81\xa0";
 
-// The colours and sizes every Arcadia emulator's menu uses.
-constexpr ImU32 kBlue = IM_COL32(26, 91, 67, 255);
+// Waternoose colours on the shared Arcadia rail and settings panel.
+constexpr ImU32 kSelected = IM_COL32(26, 91, 67, 255);
 constexpr ImU32 kMint = IM_COL32(132, 249, 174, 255);
-constexpr ImU32 kPaper = IM_COL32(12, 23, 28, 253);
-constexpr ImU32 kInk = IM_COL32(239, 248, 246, 255);
+constexpr ImU32 kPanel = IM_COL32(12, 23, 28, 253);
+constexpr ImU32 kText = IM_COL32(239, 248, 246, 255);
 constexpr ImU32 kBorder = IM_COL32(52, 79, 79, 255);
 constexpr ImU32 kHover = IM_COL32(26, 51, 52, 255);
 constexpr ImU32 kDisabledText = IM_COL32(132, 152, 154, 255);
 constexpr ImU32 kDim = IM_COL32(3, 9, 15, 172);
-constexpr ImVec4 kGrey(.68f, .79f, .79f, 1.f);
+constexpr ImVec4 kMuted(.68f, .79f, .79f, 1.f);
 
 constexpr float kTitleSize = 26.0f;
 constexpr float kTileSize = 34.0f;
 constexpr float kCaptionSize = 16.0f;
 constexpr float kRowSize = 21.0f;
 constexpr float kHintSize = 16.0f;
-
 
 // Frames a key that ended typing stays out of page navigation.
 constexpr int kCancelGuardFrames = 2;
@@ -218,7 +217,7 @@ void GameMenu::OnDraw(ImGuiIO& io) {
     --ignore_cancel_frames_;
   }
 
-  // Guide closes the menu from any page, even while typing.
+  // Guide backs out one level, including when a setting is being edited.
   if (GuidePressed()) {
     if (page_ == Page::kMain) Choose(GameMenuAction::kResume);
     else ShowPage(page_ == Page::kSaves ? Page::kSettings : Page::kMain);
@@ -242,20 +241,20 @@ void GameMenu::OnDraw(ImGuiIO& io) {
   const float gap = 20.f;
   const float x = (io.DisplaySize.x - (details ? panel + (split ? gap + rail : 0.f) : rail)) * .5f;
   const float y = (io.DisplaySize.y - h) * .5f;
-  ImGui::PushStyleColor(ImGuiCol_WindowBg, kPaper);
-  ImGui::PushStyleColor(ImGuiCol_Text, kInk);
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, kPanel);
+  ImGui::PushStyleColor(ImGuiCol_Text, kText);
   ImGui::PushStyleColor(ImGuiCol_Separator, kBorder);
   ImGui::PushStyleColor(ImGuiCol_Border, kBorder);
   ImGui::PushStyleColor(ImGuiCol_NavCursor, kMint);
   ImGui::PushStyleColor(ImGuiCol_FrameBg, kHover);
-  ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, kBlue);
+  ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, kSelected);
   ImGui::PushStyleColor(ImGuiCol_Button, kHover);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kBlue);
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, kBlue);
-  ImGui::PushStyleColor(ImGuiCol_Header, kBlue);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kSelected);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, kSelected);
+  ImGui::PushStyleColor(ImGuiCol_Header, kSelected);
   ImGui::PushStyleColor(ImGuiCol_HeaderHovered, kHover);
-  ImGui::PushStyleColor(ImGuiCol_HeaderActive, kBlue);
-  ImGui::PushStyleColor(ImGuiCol_PopupBg, kPaper);
+  ImGui::PushStyleColor(ImGuiCol_HeaderActive, kSelected);
+  ImGui::PushStyleColor(ImGuiCol_PopupBg, kPanel);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 18.f);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.f);
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12, 12));
@@ -304,7 +303,7 @@ void GameMenu::DrawHeader(const char* title) {
       std::max(0.0f, ImGui::GetContentRegionAvail().x - close_width));
   // Mouse only: controllers close with B or Guide.
   ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
-  ImGui::PushStyleColor(ImGuiCol_Button, kPaper);
+  ImGui::PushStyleColor(ImGuiCol_Button, kPanel);
   ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kHover);
   ImGui::PushStyleColor(ImGuiCol_ButtonActive, kHover);
   if (ImGui::Button("x##close-game-menu")) {
@@ -317,20 +316,20 @@ void GameMenu::DrawHeader(const char* title) {
   const std::string caption =
       context_.launched_by_arcadia ? "ARCADIA / " + name : name;
   ImGui::PushFont(caption_font_, kCaptionSize);
-  ImGui::TextColored(kGrey, "%s", caption.c_str());
+  ImGui::TextColored(kMuted, "%s", caption.c_str());
   ImGui::PopFont();
 }
 
 bool GameMenu::Tile(const char* label, float width, float height, bool footer) {
   const bool focused = ImGui::GetCurrentContext()->NavId == ImGui::GetID(label) ||
-      (page_ != Page::kMain && std::strstr(label, kIconGears));
+      (page_ != Page::kMain && std::strstr(label, kIconGears) != nullptr);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, footer ? 0.0f : 1.0f);
   ImGui::PushStyleColor(ImGuiCol_Border, kBorder);
-  ImGui::PushStyleColor(ImGuiCol_Button, focused ? kBlue : kPaper);
-  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, focused ? kBlue : kHover);
-  ImGui::PushStyleColor(ImGuiCol_ButtonActive, kBlue);
+  ImGui::PushStyleColor(ImGuiCol_Button, focused ? kSelected : kPanel);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, focused ? kSelected : kHover);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, kSelected);
   ImGui::PushStyleColor(ImGuiCol_Text,
-                        focused ? IM_COL32_WHITE : (footer ? kMint : kInk));
+                        focused ? IM_COL32_WHITE : (footer ? kMint : kText));
   ImGui::PushStyleColor(ImGuiCol_TextDisabled, kDisabledText);
   const bool pressed = ImGui::Button(label, ImVec2(width, height));
   ImGui::PopStyleColor(6);
@@ -374,12 +373,10 @@ void GameMenu::DrawMain() {
     ImGui::SetNavCursorVisibleAfterMove();
     refocus_ = false;
   }
-  if (!main) ImGui::PushStyleColor(ImGuiCol_NavCursor, kMint);
   if (Tile(TileLabel(kIconGears, "Settings").c_str(), width, height) && main) {
     focus_settings_ = true;
     ShowPage(Page::kSettings);
   }
-  if (!main) ImGui::PopStyleColor();
   ImGui::Separator();
   const auto quit = context_.launched_by_arcadia ? "Return to library" : "Quit Waternoose";
   if (Tile(TileLabel(kIconArrowLeft, quit).c_str(), width, height, true) && main)
@@ -393,16 +390,16 @@ bool GameMenu::Row(const char* id, const std::string& title,
                    bool enabled, bool adjustable) {
   const ImVec2 start = ImGui::GetCursorScreenPos();
   const bool focused = ImGui::GetCurrentContext()->NavId == ImGui::GetID(id);
-  ImGui::PushStyleColor(ImGuiCol_Header, kBlue);
-  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, focused ? kBlue : kHover);
-  ImGui::PushStyleColor(ImGuiCol_HeaderActive, kBlue);
+  ImGui::PushStyleColor(ImGuiCol_Header, kSelected);
+  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, focused ? kSelected : kHover);
+  ImGui::PushStyleColor(ImGuiCol_HeaderActive, kSelected);
   ImGui::BeginDisabled(!enabled);
   const bool pressed = ImGui::Selectable(id, focused, ImGuiSelectableFlags_None,
                                          ImVec2(width, height));
   ImGui::EndDisabled();
   ImGui::PopStyleColor(3);
 
-  const ImU32 text = !enabled ? kDisabledText : focused ? IM_COL32_WHITE : kInk;
+  const ImU32 text = !enabled ? kDisabledText : focused ? IM_COL32_WHITE : kText;
   const ImU32 accent = !enabled  ? kDisabledText
                        : focused ? IM_COL32_WHITE
                                  : kMint;
@@ -507,7 +504,7 @@ void GameMenu::DrawSettings() {
       index = int(found - pages.begin());
       ImGui::SameLine();
     }
-    ImGui::PushStyleColor(ImGuiCol_Button, settings_page_ == index ? kBlue : kHover);
+    ImGui::PushStyleColor(ImGuiCol_Button, settings_page_ == index ? kSelected : kHover);
     if (ImGui::Button(tabs[t], ImVec2(tab, 34))) select(index);
     ImGui::PopStyleColor();
   }
@@ -522,7 +519,7 @@ void GameMenu::DrawSettings() {
     ImGui::EndCombo();
   }
   ImGui::EndDisabled();
-  ImGui::TextColored(kGrey, "LB / RB   Page     Left / right   Change     A   Select     B   Back");
+  ImGui::TextColored(kMuted, "LB / RB   Page     Left / right   Change     A   Select     B   Back");
   ImGui::PopFont();
   ImGui::Separator();
   if (settings_page_ == -1) {
@@ -545,7 +542,7 @@ void GameMenu::DrawSettings() {
       Choose(GameMenuAction::kRestart);
     ImGui::Spacing();
     ImGui::PushFont(caption_font_, kHintSize);
-    ImGui::TextColored(kGrey, "Save states are unavailable. Manage saves lists in-game saves.");
+    ImGui::TextColored(kMuted, "Save states are unavailable. Manage saves lists in-game saves.");
     ImGui::PopFont();
     if (CancelPressed()) ShowPage(Page::kMain);
     return;
@@ -625,7 +622,7 @@ void GameMenu::DrawSettings() {
     note = focused->hint.empty() ? when : focused->hint + " " + when;
   }
   ImGui::PushTextWrapPos(0.0f);
-  ImGui::TextColored(kGrey, "%s", note.empty() ? " " : note.c_str());
+  ImGui::TextColored(kMuted, "%s", note.empty() ? " " : note.c_str());
   ImGui::PopTextWrapPos();
   ImGui::PopFont();
 
@@ -682,9 +679,9 @@ void GameMenu::DrawSaves() {
   ImGui::PushFont(text_font_, kHintSize);
   ImGui::PushTextWrapPos(0.0f);
   if (saves_.empty()) {
-    ImGui::TextColored(kGrey, "%s", "This game has no saves.");
+    ImGui::TextColored(kMuted, "%s", "This game has no saves.");
   }
-  ImGui::TextColored(kGrey, "%s",
+  ImGui::TextColored(kMuted, "%s",
                      notice_.empty()
                          ? "The game's saved games, for every profile. A save "
                            "the game has open can't be deleted; it stays "

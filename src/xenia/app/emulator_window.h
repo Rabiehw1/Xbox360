@@ -353,6 +353,7 @@ class EmulatorWindow {
   // explicitly stopped yet — keeps the render pane visible during the gap
   // between the window appearing and on_launch firing.
   bool target_pending_launch_ = false;
+  bool profile_prompt_pending_ = false;
   // Render dimensions captured at app start, restored after Stop.
   uint32_t default_logical_width_ = 0;
   uint32_t default_logical_height_ = 0;
