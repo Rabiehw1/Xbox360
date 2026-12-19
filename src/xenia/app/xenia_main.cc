@@ -752,7 +752,7 @@ void EmulatorApp::EmulatorThread() {
         [this]() {
           emulator_window_->SetupGraphicsSystemPresenterPainting();
 #if XE_PLATFORM_WIN32
-          if (!xe::IsUnattended() && !opening::power_on.empty()) {
+          if (!xe::IsUnattended() && !cvars::boot_animation) {
             StartOpening(emulator_window_->imgui_drawer(), emulator_->input_system());
           }
 #endif
