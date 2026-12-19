@@ -7,6 +7,8 @@
  ******************************************************************************
  */
 
+#include "xenia/base/opening.h"
+#include <wx/iconbndl.h>
 #include "xenia/ui/window_wx.h"
 
 #include <wx/config.h>
@@ -303,7 +305,8 @@ bool WxWindow::OpenImpl() {
 #if XE_PLATFORM_WIN32
   // Centered app icon, painted directly on the cover so there's no
   // wxStaticBitmap child to leave an occluded hole on destroy.
-  if (HICON hicon = static_cast<HICON>(
+  if (opening::power_on.empty()) {
+    if (HICON hicon = static_cast<HICON>(
           ::LoadImageW(GetModuleHandle(nullptr), L"MAINICON", IMAGE_ICON, 256,
                        256, LR_DEFAULTCOLOR))) {
     wxIcon icon;
@@ -317,6 +320,7 @@ bool WxWindow::OpenImpl() {
       dc.DrawBitmap(bitmap, (win_size.GetWidth() - bmp_size.GetWidth()) / 2,
                     (win_size.GetHeight() - bmp_size.GetHeight()) / 2, true);
     });
+    }
   }
 #endif
 
@@ -470,22 +474,12 @@ void WxWindow::LoadAndApplyIcon(const void* buffer, size_t size,
     return;
   }
 #if XE_PLATFORM_WIN32
-  // Keep the application identity in the title bar and taskbar during games.
+  // The Windows shell keeps the application icon. Library entries retain title art.
   return;
-#endif
-  if (!buffer || !size) {
-#if XE_PLATFORM_WIN32
-    HICON hicon = LoadIconW(GetModuleHandle(nullptr), L"MAINICON");
-    if (hicon) {
-      wxIcon icon;
-      icon.CreateFromHICON(hicon);
-      frame_->SetIcon(icon);
-    }
-    return;
 #else
+  if (!buffer || !size) {
     buffer = embedded_app_icon::_256_png_data;
     size = embedded_app_icon::_256_png_size;
-#endif
   }
   wxMemoryInputStream stream(buffer, size);
   wxImage image(stream);
@@ -495,6 +489,7 @@ void WxWindow::LoadAndApplyIcon(const void* buffer, size_t size,
     icon.CopyFromBitmap(bitmap);
     frame_->SetIcon(icon);
   }
+#endif
 }
 
 void WxWindow::ApplyNewMainMenu(MenuItem* old_main_menu) {

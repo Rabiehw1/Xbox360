@@ -85,6 +85,7 @@ class Movies {
     if (arcadia && !Read(first, true, 0)) return false;
     if (!Read(second, true, arcadia ? 4000 : 0)) return false;
     duration = arcadia ? 9000 : 5000;
+    pcm.resize(size_t(duration) * 192);
     if (arcadia && !Read(first, false, 0)) return false;
     return Read(second, false, arcadia ? 4000 : 0);
   }
@@ -109,14 +110,18 @@ class Movies {
     if (FAILED(reader->SetCurrentMediaType(stream, nullptr, type.Get()))) return false;
     UINT32 w = 0, h = 0;
     LONG stride = 0;
-    if (!audio) {
+    auto check_layout = [&]() {
       ComPtr<IMFMediaType> actual;
+      GUID format{};
       if (FAILED(reader->GetCurrentMediaType(stream, &actual)) ||
+          FAILED(actual->GetGUID(MF_MT_SUBTYPE, &format)) || format != MFVideoFormat_RGB32 ||
           FAILED(MFGetAttributeSize(actual.Get(), MF_MT_FRAME_SIZE, &w, &h)) ||
           !w || !h || w > 1920 || h > 1080) return false;
       stride = static_cast<LONG>(MFGetAttributeUINT32(actual.Get(), MF_MT_DEFAULT_STRIDE, w * 4));
-      if (stride != LONG(w * 4) && stride != -LONG(w * 4)) return false;
-    }
+      return stride == LONG(w * 4) || stride == -LONG(w * 4);
+    };
+    if (!audio && !check_layout()) return false;
+    const UINT32 visible_width = w, visible_height = h;
     if (audio) pcm.resize(size_t(base) * 192);
     LONGLONG initial = 0;
     bool seen = false;
@@ -125,7 +130,12 @@ class Movies {
       LONGLONG pts = 0;
       ComPtr<IMFSample> sample;
       if (FAILED(reader->ReadSample(stream, 0, nullptr, &flags, &pts, &sample)) ||
-          (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED))) return false;
+          (flags & MF_SOURCE_READERF_ERROR)) return false;
+      // Windows can announce a stride change along with the very first sample.
+      if (!audio && (flags & MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED) &&
+          !check_layout()) return false;
+      if (!audio && (w != visible_width || h < visible_height ||
+                     h - visible_height >= 16)) return false;
       if (!sample) {
         if (flags & MF_SOURCE_READERF_ENDOFSTREAM) return seen;
         continue;
@@ -143,10 +153,11 @@ class Movies {
         pcm.insert(pcm.end(), ptr, ptr + bytes);
         buffer->Unlock();
       } else {
-        if (bytes != w * h * 4) { buffer->Unlock(); return false; }
-        Picture picture{w, h, ms, Bytes(bytes)};
-        for (UINT32 y = 0; y < h; ++y) {
-          auto* src = ptr + (stride < 0 ? h - 1 - y : y) * w * 4;
+        // H.264 pads 756 rows to 768. Upload only the visible rectangle.
+        if (bytes < w * visible_height * 4) { buffer->Unlock(); return false; }
+        Picture picture{w, visible_height, ms, Bytes(w * visible_height * 4)};
+        for (UINT32 y = 0; y < visible_height; ++y) {
+          auto* src = ptr + (stride < 0 ? std::min<UINT32>(h, bytes / (w * 4)) - 1 - y : y) * w * 4;
           auto* dst = picture.rgba.data() + y * w * 4;
           for (UINT32 x = 0; x < w * 4; x += 4) {
             dst[x] = src[x+2]; dst[x+1] = src[x+1];
@@ -192,7 +203,6 @@ class Opening final : public ui::ImGuiDialog {
     auto& pcm = movies_.pcm;
     uint32_t volume = std::min<uint32_t>(cvars::volume, 100);
     if (!volume || pcm.empty()) return;
-    pcm.resize(size_t(movies_.duration) * 192);
     for (size_t i = 0; i < pcm.size(); i += 2) {
       int16_t v;
       std::memcpy(&v, pcm.data() + i, 2);
@@ -218,7 +228,8 @@ class Opening final : public ui::ImGuiDialog {
         down |= (pad.gamepad.buttons & (hid::X_INPUT_GAMEPAD_START | hid::X_INPUT_GAMEPAD_A)) != 0;
       }
     }
-    if (!down) ready_ = true;
+    // Never skip on the same press that launched the game.
+    if (!down && now - entered_ > 180) ready_ = true;
     if (ready_ && down) {
       XELOGI("Opening skipped");
       Close();
@@ -237,7 +248,7 @@ class Opening final : public ui::ImGuiDialog {
     }
     auto* layer = ImGui::GetForegroundDrawList();
     layer->AddRectFilled(ImVec2(0, 0), io.DisplaySize, IM_COL32_BLACK);
-    if (!start_ && now - entered_ < 3800 &&
+    if (!start_ && opening::cover && now - entered_ < 3800 &&
         IsWindowVisible(reinterpret_cast<HWND>(opening::cover))) return;
     Picture picture{};
     if (movies_.Pop(elapsed, picture)) {
@@ -276,7 +287,7 @@ class Opening final : public ui::ImGuiDialog {
 }  // namespace
 
 void StartOpening(ui::ImGuiDrawer* drawer, hid::InputSystem* input) {
-  if (!drawer || !input || !drawer->opening_renderer()) return;
+  if (!drawer || !input || !drawer->opening_renderer() || opening::active) return;
   Path video = xe::filesystem::GetExecutableFolder() / "data" / "waternoose.mp4";
   std::error_code ec;
   if (std::filesystem::is_regular_file(video, ec)) new Opening(drawer, input, video);
