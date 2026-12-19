@@ -46,12 +46,14 @@ int main() {
 
   DispatchBarrier stalled(2);
   std::atomic<unsigned> resumed{0};
+  stop = false;
   std::thread worker([&] {
-    while (!stop.load() || !stalled.requested()) std::this_thread::yield();
+    while (!stalled.requested() && !stop.load()) std::this_thread::yield();
     stalled.Poll();
     ++resumed;
   });
   Check(!stalled.VisitStopped(250ms, wake, unexpected));
+  stop = true;
   worker.join();
   Check(resumed == 1);
   std::thread cancel([&] {

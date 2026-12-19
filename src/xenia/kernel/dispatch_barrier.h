@@ -31,7 +31,7 @@ class DispatchBarrier {
     // Don't queue another capture behind a potentially slow disk operation.
     if (requested()) return false;
     std::unique_lock owner(owner_, std::try_to_lock);
-    if (!owner || timeout.count() <= 0) return false;
+    if (!owner || !count_ || timeout.count() <= 0) return false;
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     {
       std::lock_guard guard(lock_);
@@ -47,7 +47,7 @@ class DispatchBarrier {
       std::unique_lock guard(lock_);
       if (!arrived_.wait_until(guard, deadline, [this] {
             return stopping_ || waiting_ == count_;
-          }) || stopping_) {
+          }) || stopping_ || std::chrono::steady_clock::now() >= deadline) {
         return false;
       }
     }

@@ -25,6 +25,10 @@
 #include "xenia/base/assert.h"
 #include "xenia/base/clock.h"
 #include "xenia/base/cvar.h"
+#if XE_PLATFORM_WIN32
+#include "xenia/base/guest_memory_image_win.h"
+#include "xenia/base/guest_page_image.h"
+#endif
 #include "xenia/base/exception_handler.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/math.h"
@@ -240,6 +244,74 @@ bool Memory::Initialize() {
     return false;
   }
 
+  if (!InitializeViewsAndHeaps()) return false;
+
+  // Protect the first and last 64kb of memory.
+  heaps_.v00000000.AllocFixed(
+      0x00000000, 0x10000, 0x10000,
+      kMemoryAllocationReserve | kMemoryAllocationCommit,
+      !cvars::protect_zero ? kMemoryProtectRead | kMemoryProtectWrite
+                           : kMemoryProtectNoAccess);
+  heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000,
+                             kMemoryAllocationReserve, kMemoryProtectNoAccess);
+
+  // GPU writeback & XPS.
+  // 0xC... is physical, 0x7F... is virtual. Overlaid, so both reserve the same
+  // parent range - the wider one goes last to leave one consistent region.
+  heaps_.v7F000000.AllocFixed(
+      0x7F000000, 0x00C80000, 32,
+      kMemoryAllocationReserve | kMemoryAllocationCommit,
+      kMemoryProtectRead | kMemoryProtectWrite);
+  heaps_.vC0000000.AllocFixed(
+      0xC0000000, 0x01000000, 32,
+      kMemoryAllocationReserve | kMemoryAllocationCommit,
+      kMemoryProtectRead | kMemoryProtectWrite);
+
+  // TODO(Gliniak): Seems like GPU has access to whole physical memory range
+  // without any restriction. This however needs some form of validation.
+  // That's why we're commiting whole physical memory range and deal with
+  // allocations issues on custom page protection level.
+  // Commit the entire 512MB physical memory range
+  xe::memory::AllocFixed(heaps_.physical.TranslateRelative(0x01000000),
+                         0x1F000000, xe::memory::AllocationType::kCommit,
+                         xe::memory::PageAccess::kReadWrite);
+
+  // Add handlers for MMIO.
+  mmio_handler_ = cpu::MMIOHandler::Install(
+      virtual_membase_, physical_membase_, physical_membase_ + 0x1FFFFFFF,
+      HostToGuestVirtualThunk, this, AccessViolationCallbackThunk, this,
+      nullptr, nullptr);
+  if (!mmio_handler_) {
+    XELOGE("Unable to install MMIO handlers");
+    assert_always();
+    return false;
+  }
+
+  ReserveKernelPageTable();
+  AddVirtualMappedRange(kKernelPageTableBase, ~(kKernelPageTableSize - 1),
+                        kKernelPageTableSize, this, KernelPageTableReadThunk,
+                        KernelPageTableWriteThunk);
+
+  // ?
+  uint32_t unk_phys_alloc;
+  heaps_.vA0000000.Alloc(0x340000, 64 * 1024, kMemoryAllocationReserve,
+                         kMemoryProtectNoAccess, true, &unk_phys_alloc);
+
+  uint32_t unknown_xex_range;  // Probably hypervisor?
+  heaps_.v80000000.Alloc(0x40000, 4 * 1024, kMemoryAllocationCommit,
+                         kMemoryProtectRead | kMemoryProtectWrite, false,
+                         &unknown_xex_range);
+
+  // Value taken from 544307D5. Title explicitly access this address and this is
+  // a value underneath it (It's constant between multiple runs)
+  uint32_t value_to_write = xe::byte_swap(0x2a6e3f38);
+  memcpy(TranslateVirtual(0x80000000 + 0x1C), &value_to_write,
+         sizeof(uint32_t));
+
+  return true;
+}
+
+bool Memory::InitializeViewsAndHeaps() {
   // Attempt to create our views. This may fail at the first address
   // we pick, so try a few times.
   mapping_base_ = 0;
@@ -321,70 +393,79 @@ bool Memory::Initialize() {
   heaps_.v7F000000.Initialize(this, virtual_membase_, HeapType::kGuestPhysical,
                               0x7F000000, 0x00C80000, 4096, &heaps_.physical);
 
-  // Protect the first and last 64kb of memory.
-  heaps_.v00000000.AllocFixed(
-      0x00000000, 0x10000, 0x10000,
-      kMemoryAllocationReserve | kMemoryAllocationCommit,
-      !cvars::protect_zero ? kMemoryProtectRead | kMemoryProtectWrite
-                           : kMemoryProtectNoAccess);
-  heaps_.physical.AllocFixed(0x1FFF0000, 0x10000, 0x10000,
-                             kMemoryAllocationReserve, kMemoryProtectNoAccess);
+  return true;
+}
 
-  // GPU writeback & XPS.
-  // 0xC... is physical, 0x7F... is virtual. Overlaid, so both reserve the same
-  // parent range - the wider one goes last to leave one consistent region.
-  heaps_.v7F000000.AllocFixed(
-      0x7F000000, 0x00C80000, 32,
-      kMemoryAllocationReserve | kMemoryAllocationCommit,
-      kMemoryProtectRead | kMemoryProtectWrite);
-  heaps_.vC0000000.AllocFixed(
-      0xC0000000, 0x01000000, 32,
-      kMemoryAllocationReserve | kMemoryAllocationCommit,
-      kMemoryProtectRead | kMemoryProtectWrite);
+#if XE_PLATFORM_WIN32
+std::array<BaseHeap*, 9> Memory::SnapshotHeaps() {
+  return {&heaps_.v00000000, &heaps_.v40000000, &heaps_.v80000000,
+          &heaps_.v90000000, &heaps_.physical, &heaps_.v7F000000,
+          &heaps_.vA0000000, &heaps_.vC0000000, &heaps_.vE0000000};
+}
 
-  // TODO(Gliniak): Seems like GPU has access to whole physical memory range
-  // without any restriction. This however needs some form of validation.
-  // That's why we're commiting whole physical memory range and deal with
-  // allocations issues on custom page protection level.
-  // Commit the entire 512MB physical memory range
-  xe::memory::AllocFixed(heaps_.physical.TranslateRelative(0x01000000),
-                         0x1F000000, xe::memory::AllocationType::kCommit,
-                         xe::memory::PageAccess::kReadWrite);
+bool Memory::WriteSnapshot(std::ostream& out) {
+  if (!mapping_ || !virtual_membase_) return false;
+  const uint32_t header[] = {1, user_page_table_, user_virtual_membase() ? 1u : 0u};
+  if (!out.write(reinterpret_cast<const char*>(header), sizeof(header)))
+    return false;
+  if (!memory::WriteGuestBacking(mapping_, out)) return false;
+  for (auto* heap : SnapshotHeaps()) {
+    if (!memory::WriteHeap(out, heap->heap_base_, heap->page_size_,
+                           heap->page_table_)) return false;
+  }
+  return true;
+}
 
-  // Add handlers for MMIO.
+bool Memory::InitializeFromSnapshot(std::istream& in) {
+  if (mapping_) return false;
+  uint32_t header[3];
+  if (!in.read(reinterpret_cast<char*>(header), sizeof(header)) ||
+      header[0] != 1 || header[2] > 1) return false;
+
+  // Stage in a new section. The heap dimensions come exclusively from the
+  // same layout the normal startup path uses.
+  mapping_ = memory::ReadGuestBacking(in);
+  if (!mapping_ || !InitializeViewsAndHeaps()) return false;
+  for (auto* heap : SnapshotHeaps()) {
+    if (!memory::ReadHeap(in, heap->heap_base_, heap->page_size_,
+                          heap->page_table_, heap->unreserved_page_count_))
+      return false;
+    heap->RebuildFreeBlocks();
+    // Restore the guest protections on each view. The GPU must re-arm its
+    // write watches on the new mapping when it is attached.
+    const auto& pages = heap->page_table_;
+    for (uint32_t start = 0; start < pages.size();) {
+      const auto& entry = pages[start];
+      if (!(entry.state & kMemoryAllocationCommit)) {
+        ++start;
+        continue;
+      }
+      uint32_t end = start;
+      while (end + 1 < pages.size() &&
+             (pages[end + 1].state & kMemoryAllocationCommit) &&
+             pages[end + 1].current_protect == entry.current_protect) ++end;
+      if (!heap->ApplyHostProtect(start, end, entry.current_protect, nullptr))
+        return false;
+      start = end + 1;
+    }
+  }
   mmio_handler_ = cpu::MMIOHandler::Install(
       virtual_membase_, physical_membase_, physical_membase_ + 0x1FFFFFFF,
       HostToGuestVirtualThunk, this, AccessViolationCallbackThunk, this,
       nullptr, nullptr);
-  if (!mmio_handler_) {
-    XELOGE("Unable to install MMIO handlers");
-    assert_always();
-    return false;
+  if (!mmio_handler_ ||
+      !AddVirtualMappedRange(kKernelPageTableBase, ~(kKernelPageTableSize - 1),
+                             kKernelPageTableSize, this, KernelPageTableReadThunk,
+                             KernelPageTableWriteThunk)) return false;
+  if (header[1]) {
+    if (QueryRangeAccess(header[1], kUserTableKind + 16) ==
+        memory::PageAccess::kNoAccess) return false;
+    SetUserPageTable(header[1]);
+    if (user_page_table_ != header[1]) return false;
   }
-
-  ReserveKernelPageTable();
-  AddVirtualMappedRange(kKernelPageTableBase, ~(kKernelPageTableSize - 1),
-                        kKernelPageTableSize, this, KernelPageTableReadThunk,
-                        KernelPageTableWriteThunk);
-
-  // ?
-  uint32_t unk_phys_alloc;
-  heaps_.vA0000000.Alloc(0x340000, 64 * 1024, kMemoryAllocationReserve,
-                         kMemoryProtectNoAccess, true, &unk_phys_alloc);
-
-  uint32_t unknown_xex_range;  // Probably hypervisor?
-  heaps_.v80000000.Alloc(0x40000, 4 * 1024, kMemoryAllocationCommit,
-                         kMemoryProtectRead | kMemoryProtectWrite, false,
-                         &unknown_xex_range);
-
-  // Value taken from 544307D5. Title explicitly access this address and this is
-  // a value underneath it (It's constant between multiple runs)
-  uint32_t value_to_write = xe::byte_swap(0x2a6e3f38);
-  memcpy(TranslateVirtual(0x80000000 + 0x1C), &value_to_write,
-         sizeof(uint32_t));
-
-  return true;
+  return !header[2] || EnableUserModeViews();
 }
+#endif
 
 void Memory::SetMMIOExceptionRecordingCallback(
     cpu::MmioAccessRecordCallback callback, void* context) {
