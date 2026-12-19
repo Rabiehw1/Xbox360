@@ -1,0 +1,144 @@
+name: Waternoose validation
+on:
+  push:
+    branches: [validation-waternoose-art]
+permissions:
+  contents: read
+jobs:
+  windows:
+    name: Build Windows x86-64
+    runs-on: windows-2025
+    permissions:
+      contents: read
+      actions: write
+    env:
+      VERSION: 0.1.0
+      POWERSHELL_TELEMETRY_OPTOUT: 1
+    steps:
+    - uses: actions/checkout@v4
+      with:
+        persist-credentials: false
+        submodules: false
+
+    - name: Cache Slang
+      id: cache-slang
+      uses: actions/cache@v4
+      with:
+        path: .slang
+        # Keep in sync with SLANG_VERSION in xenia-build.py.
+        key: ${{ runner.os }}-${{ runner.arch }}-slang-2026.8
+
+    - name: Download Slang
+      if: steps.cache-slang.outputs.cache-hit != 'true'
+      run: python xenia-build.py slang
+
+    - name: Submodules and data
+      shell: pwsh
+      run: |
+        # MoltenVK, SPIRV-Cross, cereal, spirv2air and metal-cpp are macOS only.
+        $skipped = 'third_party/MoltenVK', 'third_party/SPIRV-Cross',
+          'third_party/cereal', 'third_party/spirv2air', 'third_party/metal-cpp'
+        $submodules = (Select-String -CaseSensitive '(?<=path = ).+' .gitmodules).Matches.Value |
+          Where-Object { $_ -notin $skipped }
+        git submodule update --init --depth=1 -j $env:NUMBER_OF_PROCESSORS $submodules
+        if ($LASTEXITCODE) { throw "submodule update failed" }
+        # wxWidgets builds from source and needs its own nested submodules.
+        git submodule update --init --recursive --depth=1 -j $env:NUMBER_OF_PROCESSORS third_party/wxWidgets
+        if ($LASTEXITCODE) { throw "wxWidgets submodule update failed" }
+        # Game patches, the title database and the controller database.
+        python xenia-build.py fetchdata
+        if ($LASTEXITCODE) { throw "fetchdata failed" }
+
+    - uses: mozilla-actions/sccache-action@v0.0.10
+
+    - name: Build
+      env:
+        SCCACHE_GHA_ENABLED: "true"
+        CMAKE_C_COMPILER_LAUNCHER: sccache
+        CMAKE_CXX_COMPILER_LAUNCHER: sccache
+        XE_BUILD_VERSION: ${{ env.VERSION }}
+      run: python xenia-build.py build --config=Release --target=xenia-app
+
+    - name: sccache stats
+      if: always()
+      run: sccache --show-stats
+
+    - name: Package
+      shell: pwsh
+      run: |
+        $bin = "build\bin\Windows\Release"
+        $exe = "$bin\waternoose.exe"
+        if (-not (Test-Path $exe)) { throw "waternoose.exe was not produced" }
+        if ((Get-Item $exe).Length -le 100000) { throw "waternoose.exe is too small" }
+
+        $pkg = Join-Path (Get-Location) "package"
+        # Everything the build put next to the executable, except build intermediates.
+        robocopy $bin $pkg /E /r:0 /w:0 /XF *.lib *.idb *.exp *.pdb *.ilk | Out-Null
+        if ($LASTEXITCODE -gt 7) { throw "robocopy failed ($LASTEXITCODE)" }
+        Copy-Item LICENSE "$pkg\LICENSE.txt"
+        Copy-Item README.md $pkg
+
+        # The Visual C++ runtime, app-local, so no Redistributable download is needed.
+        $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+        $crt = Get-ChildItem -Directory "$vs\VC\Redist\MSVC\*\x64\Microsoft.VC14*.CRT" |
+          Where-Object { $_.FullName -notmatch '\\onecore\\' } |
+          Sort-Object FullName | Select-Object -Last 1
+        if (-not $crt) { throw "Visual C++ runtime DLLs not found under $vs" }
+        Copy-Item -Path "$($crt.FullName)\*.dll" -Destination $pkg
+        foreach ($dll in "vcruntime140.dll", "msvcp140.dll") {
+          if (-not (Test-Path "$pkg\$dll")) { throw "$dll missing from the package" }
+        }
+        Get-ChildItem $pkg | ForEach-Object { $_.Name }
+
+        Push-Location $pkg
+        7z a "..\waternoose-$env:VERSION-windows-x86_64.zip" . | Out-Null
+        Pop-Location
+
+        # Debug symbols, for reading crash dumps.
+        $pdb = Get-ChildItem $bin -Filter waternoose.pdb
+        if (-not $pdb) { throw "waternoose.pdb was not produced" }
+        7z a "waternoose-$env:VERSION-windows-x86_64-symbols.zip" $pdb.FullName | Out-Null
+        Get-ChildItem *.zip | ForEach-Object { "{0}  {1:N1} MB" -f $_.Name, ($_.Length / 1MB) }
+
+    - name: Start-up test on Windows
+      shell: pwsh
+      run: |
+        $out = "version.txt"
+        $p = Start-Process -FilePath ".\package\waternoose.exe" -ArgumentList "--version" `
+               -RedirectStandardOutput $out -WindowStyle Hidden -Wait -PassThru
+        $text = (Get-Content $out -Raw)
+        "waternoose.exe --version: $text (exit $($p.ExitCode))"
+        if ($p.ExitCode -ne 0) { throw "waternoose.exe --version exited with $($p.ExitCode)" }
+        if ($text -notmatch "^Waternoose $([regex]::Escape($env:VERSION))") {
+          throw "waternoose.exe does not answer as Waternoose $env:VERSION"
+        }
+
+        # The settings catalogue Arcadia shows for the Xbox 360 (README, "Game menu").
+        $out = "xbox360-settings.json"
+        $p = Start-Process -FilePath ".\package\waternoose.exe" -ArgumentList "--list-settings" `
+               -RedirectStandardOutput $out -WindowStyle Hidden -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "waternoose.exe --list-settings exited with $($p.ExitCode)" }
+        $settings = Get-Content $out -Raw | ConvertFrom-Json
+        "waternoose.exe --list-settings: $($settings.Count) settings"
+        if ($settings.Count -lt 100) { throw "waternoose.exe lists too few settings" }
+        foreach ($s in $settings) {
+          if (-not $s.section -or -not $s.key -or -not $s.title -or -not $s.page) {
+            throw "waternoose.exe lists an incomplete setting: $($s | ConvertTo-Json -Compress)"
+          }
+          if ($s.kind -eq "enum" -and $s.choices -notcontains $s.default) {
+            throw "$($s.section).$($s.key): default $($s.default) is not one of its choices"
+          }
+        }
+        foreach ($key in "Display.fullscreen", "APU.volume", "Network.network_transport", "UI.guide_button") {
+          if (-not ($settings | Where-Object { "$($_.section).$($_.key)" -eq $key })) {
+            throw "$key missing from the catalogue"
+          }
+        }
+
+    - uses: actions/upload-artifact@v4
+      with:
+        name: waternoose-windows-x86_64
+        path: |
+          waternoose-${{ env.VERSION }}-windows-x86_64.zip
+          xbox360-settings.json
+
