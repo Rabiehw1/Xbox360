@@ -84,6 +84,15 @@ class ImGuiDrawer : public WindowInputListener, public UIDrawer {
     return notification_icon_textures_.at(user_index).get();
   }
 
+  // Dialogs may be destroyed by Draw() before RenderDrawLists consumes
+  // their final frame. Keep the shared artwork alive with the renderer.
+  ImmediateTexture* GetGameMenuArt(std::span<const uint8_t> encoded) {
+    if (!game_menu_art_) {
+      game_menu_art_ = LoadImGuiIcon(encoded);
+    }
+    return game_menu_art_.get();
+  }
+
   ImmediateTexture* GetLockedAchievementIcon() {
     return locked_achievement_icon_.get();
   }
@@ -165,6 +174,7 @@ class ImGuiDrawer : public WindowInputListener, public UIDrawer {
   ImmediateDrawer* immediate_drawer_ = nullptr;
   // Resources specific to an immediate drawer - must be destroyed before
   // detaching the presenter.
+  std::unique_ptr<ImmediateTexture> game_menu_art_;
   std::unique_ptr<ImmediateTexture> locked_achievement_icon_;
 
   std::vector<std::unique_ptr<ImmediateTexture>> notification_icon_textures_;

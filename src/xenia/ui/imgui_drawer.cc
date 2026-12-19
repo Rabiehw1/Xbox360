@@ -277,6 +277,8 @@ std::optional<ImGuiKey> ImGuiDrawer::VirtualKeyToImGuiKey(VirtualKey vkey) {
       {ui::VirtualKey::kRight, ImGuiKey_RightArrow},
       {ui::VirtualKey::kUp, ImGuiKey_UpArrow},
       {ui::VirtualKey::kDown, ImGuiKey_DownArrow},
+      {ui::VirtualKey::kPrior, ImGuiKey_PageUp},
+      {ui::VirtualKey::kNext, ImGuiKey_PageDown},
       {ui::VirtualKey::kHome, ImGuiKey_Home},
       {ui::VirtualKey::kEnd, ImGuiKey_End},
       {ui::VirtualKey::kDelete, ImGuiKey_Delete},
@@ -625,6 +627,7 @@ void ImGuiDrawer::SetImmediateDrawer(ImmediateDrawer* new_immediate_drawer) {
   }
   if (immediate_drawer_) {
     DestroyTextures();
+    game_menu_art_.reset();
     locked_achievement_icon_.reset();
     notification_icon_textures_.clear();
   }

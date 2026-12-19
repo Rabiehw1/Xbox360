@@ -125,9 +125,6 @@ GameMenu::GameMenu(ui::ImGuiDrawer* drawer, hid::InputSystem* input_system,
     input_system_->AddUIInputBlocker();
   }
   LoadFonts();
-  if (const auto* image = FindAsset("waternoose.jpg")) {
-    art_ = drawer->LoadImGuiIcon(std::span<const uint8_t>(image->data, image->size));
-  }
   // The key that opened the menu is still down.
   ignore_cancel_frames_ = kCancelGuardFrames;
 }
@@ -344,13 +341,17 @@ void GameMenu::DrawMain() {
   const float top = std::max(0.f, ImGui::GetContentRegionAvail().y - height * 5 - 42.f);
   const float art_h = std::min(top, width / 1.18f);
   const float art_w = std::min(width, art_h * 16.f / 9.f);
-  if (art_ && art_h > 0) {
+  const auto* image = FindAsset("waternoose.jpg");
+  auto* art = image ? imgui_drawer()->GetGameMenuArt(
+                          std::span<const uint8_t>(image->data, image->size))
+                    : nullptr;
+  if (art && art_h > 0) {
     auto at = ImGui::GetCursorScreenPos();
     at.x += (width - art_w) * .5f;
     at.y += (top - art_h) * .5f;
     const float crop = (1.f - art_w / (art_h * 16.f / 9.f)) * .5f;
     ImGui::GetWindowDrawList()->AddImageRounded(
-        reinterpret_cast<ImTextureID>(art_.get()), at, ImVec2(at.x + art_w, at.y + art_h),
+        reinterpret_cast<ImTextureID>(art), at, ImVec2(at.x + art_w, at.y + art_h),
         ImVec2(crop, 0), ImVec2(1.f - crop, 1), IM_COL32_WHITE, 12.f);
   } else if (top >= 26.f) {
     ImGui::GetWindowDrawList()->AddText(ImGui::GetCursorScreenPos(), kMint, "WATERNOOSE");
