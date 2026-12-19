@@ -10,8 +10,10 @@
 #ifndef XENIA_MEMORY_H_
 #define XENIA_MEMORY_H_
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <iosfwd>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -21,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "xenia/base/guest_page.h"
 #include "xenia/base/memory.h"
 #include "xenia/base/mutex.h"
 #include "xenia/cpu/mmio_handler.h"
@@ -99,29 +102,6 @@ struct HeapAllocationInfo {
   uint32_t state;
   // The access protection of the pages in the region.
   uint32_t protect;
-};
-
-// Describes a single page in the page table.
-union PageEntry {
-  uint64_t qword;
-  struct {
-    // Base address of the allocated region in 4k pages.
-    uint32_t base_address : 20;
-    // Total number of pages in the allocated region in 4k pages.
-    uint32_t region_page_count : 20;
-    // Protection bits specified during region allocation.
-    // Composed of bits from MemoryProtectFlag.
-    uint32_t allocation_protect : 4;
-    // Current protection bits as of the last Protect.
-    // Composed of bits from MemoryProtectFlag.
-    uint32_t current_protect : 4;
-    // Allocation state of the page as a MemoryAllocationFlag bit mask.
-    uint32_t state : 2;
-    // Set once a commit has initialized the page. Decommit and release keep it
-    // because the page holds data from then on.
-    uint32_t initialized : 1;
-    uint32_t reserved : 13;
-  };
 };
 
 // Heap abstraction for page-based allocation.
@@ -282,6 +262,7 @@ class BaseHeap {
   void Reset();
 
  protected:
+  friend class Memory;
   BaseHeap();
 
   void Initialize(Memory* memory, uint8_t* membase, HeapType heap_type,
@@ -526,6 +507,13 @@ class Memory {
   // This may fail if the host address space could not be reserved or the
   // mapping to the file system fails.
   bool Initialize();
+
+#if XE_PLATFORM_WIN32
+  // Caller must have quiesced every device and dispatcher. Read into a
+  // fresh Memory before installing devices, never over the running machine.
+  bool WriteSnapshot(std::ostream& out);
+  bool InitializeFromSnapshot(std::istream& in);
+#endif
 
   // Resets all memory to zero and resets all allocations.
   void Reset();
@@ -876,6 +864,10 @@ class Memory {
   int MapViewsMac(uint8_t* mapping_base);
 #endif
   int MapViews(uint8_t* mapping_base);
+  bool InitializeViewsAndHeaps();
+#if XE_PLATFORM_WIN32
+  std::array<BaseHeap*, 9> SnapshotHeaps();
+#endif
   void UnmapViews();
   bool ClaimUserWindow(uint8_t* user_membase);
 
