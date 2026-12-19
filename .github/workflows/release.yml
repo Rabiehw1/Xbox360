@@ -64,6 +64,12 @@ jobs:
     env:
       VERSION: ${{ needs.tag.outputs.version }}
       POWERSHELL_TELEMETRY_OPTOUT: 1
+      # sccache keeps its objects on local disk, and the whole folder is
+      # restored and saved as one archive by actions/cache. GitHub's own
+      # sccache backend fetches each object separately, which cost ~13 min
+      # even at a 94% hit rate.
+      SCCACHE_DIR: ${{ github.workspace }}-sccache
+      SCCACHE_CACHE_SIZE: 4G
     steps:
     - uses: actions/checkout@v4
       with:
@@ -88,6 +94,7 @@ jobs:
       run: |
         Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE"
         Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP"
+        Add-MpPreference -ExclusionPath "$env:SCCACHE_DIR"
 
     - name: Submodules and data
       shell: pwsh
@@ -106,11 +113,19 @@ jobs:
         python xenia-build.py fetchdata
         if ($LASTEXITCODE) { throw "fetchdata failed" }
 
+    - name: Compiler cache
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.SCCACHE_DIR }}
+        # Release objects are built with /GL, so they never match the
+        # objects of builds that turn link-time optimisation off.
+        key: sccache-windows-lto-${{ github.run_id }}
+        restore-keys: sccache-windows-lto-
+
     - uses: mozilla-actions/sccache-action@v0.0.10
 
     - name: Build
       env:
-        SCCACHE_GHA_ENABLED: "true"
         CMAKE_C_COMPILER_LAUNCHER: sccache
         CMAKE_CXX_COMPILER_LAUNCHER: sccache
         XE_BUILD_VERSION: ${{ env.VERSION }}
@@ -118,7 +133,13 @@ jobs:
 
     - name: sccache stats
       if: always()
-      run: sccache --show-stats
+      shell: pwsh
+      run: |
+        sccache --show-stats
+        # Stopping the server writes its index before the cache is saved.
+        sccache --stop-server
+        "{0:N2} GB in the compiler cache" -f ((Get-ChildItem $env:SCCACHE_DIR -Recurse -File |
+          Measure-Object Length -Sum).Sum / 1GB)
 
     - name: Package
       shell: pwsh
