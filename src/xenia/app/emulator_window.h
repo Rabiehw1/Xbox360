@@ -99,6 +99,11 @@ class EmulatorWindow {
   ui::WindowedAppContext& app_context() const { return app_context_; }
   ui::Window* window() const { return window_.get(); }
   ui::ImGuiDrawer* imgui_drawer() const { return imgui_drawer_.get(); }
+  // Arcadia started this run: it named the data folder and a game. Only the
+  // game menu's caption and footer read it.
+  void set_launched_by_arcadia(bool launched) {
+    launched_by_arcadia_ = launched;
+  }
 
   ui::Presenter* GetGraphicsSystemPresenter() const;
   void SetupGraphicsSystemPresenterPainting();
@@ -275,11 +280,6 @@ class EmulatorWindow {
   void ToggleContextMenu(bool use_cursor_position = true);
   // Opens the Arcadia game menu over the paused game, or closes it.
   void ToggleGameMenu();
-  // Arcadia started this run: it named the data folder and a game. Only the
-  // game menu's caption and footer read it.
-  void set_launched_by_arcadia(bool launched) {
-    launched_by_arcadia_ = launched;
-  }
   void ShowCompatibility();
   void ShowFAQ();
   void ShowBuildCommit();

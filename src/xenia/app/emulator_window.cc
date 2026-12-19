@@ -2173,8 +2173,8 @@ std::vector<GameMenuSave> EmulatorWindow::ListTitleSaves() {
       }
       save.detail = owner;
       kernel::xam::ContentAttributes attributes = {};
-      if (XSUCCEEDED(
-              content_manager->GetContentAttributes(xuid, data, &attributes)) &&
+      if (content_manager->GetContentAttributes(xuid, data, &attributes) ==
+              X_ERROR_SUCCESS &&
           attributes.last_write_time) {
         // File time, 100 ns since 1601.
         constexpr uint64_t kUnixEpochSeconds = 11644473600ull;
