@@ -9,7 +9,6 @@
 
 #include "xenia/base/opening.h"
 #include "xenia/ui/window_wx.h"
-#include <wx/iconbndl.h>
 
 #include <wx/config.h>
 #include <wx/persist.h>
@@ -64,6 +63,29 @@ std::unique_ptr<Window> Window::Create(WindowedAppContext& app_context,
 class WxWindow::XeniaFrame : public wxFrame {
  public:
   using wxFrame::wxFrame;
+
+  void ApplyIcons() {
+    // The resource contains PNG-compressed frames. Let Windows select and
+    // decode them, and retain each handle for as long as the HWND uses it.
+    ApplyIcon(ICON_SMALL, FromDIP(16), small_icon_);
+    ApplyIcon(ICON_BIG, FromDIP(32), large_icon_);
+  }
+
+ private:
+  void ApplyIcon(WPARAM kind, int pixels, wxIcon& owner) {
+    auto handle = static_cast<HICON>(::LoadImageW(
+        GetModuleHandleW(nullptr), L"MAINICON", IMAGE_ICON, pixels, pixels,
+        LR_DEFAULTCOLOR));
+    if (!handle) return;
+    wxIcon icon;
+    icon.CreateFromHICON(handle);
+    ::SendMessageW(static_cast<HWND>(GetHandle()), WM_SETICON, kind,
+                   reinterpret_cast<LPARAM>(handle));
+    owner = icon;
+  }
+
+  wxIcon small_icon_;
+  wxIcon large_icon_;
 };
 
 class WxWindow::RenderPanel : public wxWindow {
@@ -242,7 +264,7 @@ bool WxWindow::OpenImpl() {
   frame_ = new XeniaFrame(nullptr, wxID_ANY, wxString::FromUTF8(GetTitle()),
                           initial_pos, initial_size, wxDEFAULT_FRAME_STYLE);
   ::ShowWindow(static_cast<HWND>(frame_->GetHandle()), SW_HIDE);
-  frame_->SetIcons(wxIconBundle("MAINICON", wxBITMAP_TYPE_ICO_RESOURCE));
+  static_cast<XeniaFrame*>(frame_)->ApplyIcons();
 #else
   frame_ = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8(GetTitle()),
                        initial_pos, initial_size, wxDEFAULT_FRAME_STYLE);
@@ -668,6 +690,9 @@ void WxWindow::OnResizeDebounceTimer(wxTimerEvent& event) {
 }
 
 void WxWindow::OnFrameDpiChanged(wxDPIChangedEvent& event) {
+#if XE_PLATFORM_WIN32
+  static_cast<XeniaFrame*>(frame_)->ApplyIcons();
+#endif
   wxSize new_dpi = event.GetNewDPI();
   if (new_dpi.GetWidth() > 0) {
     dpi_ = static_cast<uint32_t>(new_dpi.GetWidth());
