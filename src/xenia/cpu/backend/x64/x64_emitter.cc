@@ -2374,7 +2374,7 @@ void X64Emitter::EmitPreemptCheck(uint32_t guest_address) {
   }
   cmp(byte[GetContextReg() + offsetof(ppc::PPCContext, preempt_requested)], 0);
   Xbyak::Label& do_yield =
-      AddToTail([&restore, &after](X64Emitter& e, Xbyak::Label& tail) {
+      AddToTail([&restore, &after, guest_address](X64Emitter& e, Xbyak::Label& tail) {
         e.L(tail);
         e.mov(e.byte[e.GetContextReg() +
                      offsetof(ppc::PPCContext, preempt_requested)],
@@ -2391,7 +2391,12 @@ void X64Emitter::EmitPreemptCheck(uint32_t guest_address) {
         e.mov(e.rcx, e.qword[e.rax]);
         e.test(e.rcx, e.rcx);
         e.jz(restore, X64Emitter::T_NEAR);
+        // Keep the continuation only across this yield. Unlike tracing the
+        // last PC this adds no stores to a loop that is not preempted.
+        const auto parked = offsetof(ppc::PPCContext, parked_guest_pc);
+        e.mov(e.dword[e.GetContextReg() + parked], guest_address);
         e.call(e.backend()->guest_to_host_thunk());
+        e.mov(e.dword[e.GetContextReg() + parked], 0);
         e.L(restore);
         e.mov(e.rax, e.qword[e.rsp + StackLayout::GUEST_PREEMPT_SAVE + 0]);
         e.mov(e.rcx, e.qword[e.rsp + StackLayout::GUEST_PREEMPT_SAVE + 8]);

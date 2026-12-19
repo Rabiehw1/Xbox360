@@ -24,6 +24,7 @@
 #include "xenia/cpu/processor.h"
 #include "xenia/cpu/stack_walker.h"
 #include "xenia/kernel/kernel_flags.h"
+#include "xenia/kernel/thread_register_snapshot.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/xobject.h"
 #include "xenia/kernel/xthread.h"
@@ -297,9 +298,71 @@ void GuestScheduler::EnsureStarted() {
     cpus_[i].host_thread->set_name(std::string("Guest CPU ") +
                                    std::to_string(i));
   }
+  dispatch_ready_.store(true);
+}
+
+bool GuestScheduler::WithDispatchStopped(
+    std::chrono::milliseconds timeout, const std::function<bool()>& visitor) {
+  if (t_current_cpu >= 0 || !dispatch_ready_.load() || !visitor ||
+      xe::global_critical_region::is_held_by_current_thread()) {
+    return false;
+  }
+  return dispatch_barrier_.VisitStopped(
+      timeout,
+      [this] {
+        std::lock_guard<std::mutex> guard(lock_);
+        for (auto& cpu : cpus_) {
+          if (auto* running = cpu.current_thread) {
+            running->thread_state()->context()->preempt_requested = 1;
+          }
+          cpu.ready_event->Set();
+        }
+      },
+      visitor);
+}
+
+bool GuestScheduler::CaptureGuestRegisters(
+    std::chrono::milliseconds timeout,
+    std::vector<ThreadRegisterSnapshot>& out) {
+  std::vector<ThreadRegisterSnapshot> staged;
+  bool captured = WithDispatchStopped(timeout, [&] {
+    auto threads = kernel_state_->object_table()->GetObjectsByType<XThread>();
+    staged.reserve(threads.size());
+    size_t blocked = 0, missing_pc = 0, inactive = 0;
+    std::lock_guard<std::mutex> guard(lock_);
+    for (const auto& thread : threads) {
+      if (!thread || !thread->is_guest_thread()) continue;
+      auto& links = thread->scheduler_links();
+      if (links.blocked) {
+        ++blocked;
+        continue;
+      }
+      if (!thread->is_running() || !thread->thread_state() || links.running ||
+          links.terminate_pending.load() || (!links.queued && !links.suspended)) {
+        ++inactive;
+        continue;
+      }
+      const auto* context = thread->thread_state()->context();
+      if (!context || !context->parked_guest_pc ||
+          (context->parked_guest_pc & 3)) {
+        ++missing_pc;
+        continue;
+      }
+      staged.push_back({thread->thread_id(),
+                        cpu::ppc::RegisterImage::Capture(
+                            *context, context->parked_guest_pc)});
+    }
+    XELOGI("CPU snapshot: translated={} blocked={} missing_pc={} inactive={}",
+           staged.size(), blocked, missing_pc, inactive);
+    return !staged.empty() && !blocked && !missing_pc && !inactive;
+  });
+  if (captured) out.swap(staged);
+  return captured;
 }
 
 void GuestScheduler::Shutdown() {
+  dispatch_ready_.store(false);
+  dispatch_barrier_.Shutdown();
   if (!started_.load() && !io_started_.load()) {
     return;
   }
@@ -1026,7 +1089,8 @@ void GuestScheduler::SwitchTo(XThread* next) {
     // A flag raised while this fiber was off-CPU is stale, the dispatcher
     // already served it. Other threads raise it under lock_ so none races this.
     auto* next_context = next->thread_state()->context();
-    next_context->preempt_requested = 0;
+    // A stop request may race the interval from DequeueReady to SwitchTo.
+    next_context->preempt_requested = dispatch_barrier_.requested() ? 1 : 0;
     // A suspend landing after the dispatcher's check stops it at its first
     // safepoint. The count is bumped before SuspendThread takes lock_ so
     // either this sees it or that raise comes after the clear.
@@ -1805,6 +1869,7 @@ void GuestScheduler::RunLoop(int cpu_index) {
   XELOGI("GuestScheduler: CPU {} dispatch loop started", cpu_index);
 
   while (!shutting_down_.load()) {
+    dispatch_barrier_.Poll();
     if (cpu_index == 0) {
       ReportStatsIfDue();
     }
