@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include "xenia/base/opening.h"
 #include "xenia/app/emulator_window.h"
 
 #include "xenia/app/discord/discord_presence.h"
@@ -1750,6 +1751,7 @@ void EmulatorWindow::UpdateFsrMaxUpsamplingPassesCvar(uint32_t value) {
 }
 
 void EmulatorWindow::OnKeyDown(ui::KeyEvent& e) {
+  if (opening::active) return;
   if (!emulator_initialized_) {
     return;
   }
@@ -4107,9 +4109,7 @@ void EmulatorWindow::PollGamepads() {
   // activate buttons (which must never repeat).
   std::array<uint16_t, XUserMaxUserCount> previous_buttons{};
 
-  // Holding Guide, or Back and Start together, this long opens the game menu,
-  // once per hold. A tap never does, so a game's own use of the buttons is
-  // left alone.
+  // Guide opens on the rising edge. Reserve a hold for Back + Start.
   constexpr std::chrono::milliseconds menu_hold_time(1000);
   constexpr uint16_t kBackStart = X_INPUT_GAMEPAD_BACK | X_INPUT_GAMEPAD_START;
   std::array<std::chrono::steady_clock::time_point, XUserMaxUserCount>
@@ -4149,17 +4149,19 @@ void EmulatorWindow::PollGamepads() {
           // The open menu closes on Guide itself and blocks this read.
           const bool menu_buttons =
               buttons == X_INPUT_GAMEPAD_GUIDE || buttons == kBackStart;
-          if (cvars::guide_button && menu_buttons && !game_menu_open_ &&
+          if (!opening::active && cvars::guide_button && menu_buttons && !game_menu_open_ &&
               emulator_->is_title_open()) {
             const auto now = std::chrono::steady_clock::now();
             if (buttons != previous_buttons[user_index]) {
               menu_hold_since[user_index] = now;
               menu_hold_fired[user_index] = false;
-            } else if (!menu_hold_fired[user_index] &&
-                       now - menu_hold_since[user_index] >= menu_hold_time) {
+            }
+            if (!menu_hold_fired[user_index] &&
+                (buttons == X_INPUT_GAMEPAD_GUIDE ||
+                 now - menu_hold_since[user_index] >= menu_hold_time)) {
               menu_hold_fired[user_index] = true;
               app_context_.CallInUIThread([this]() {
-                if (!game_menu_) {
+                if (!game_menu_ && !opening::active) {
                   ToggleGameMenu();
                 }
               });

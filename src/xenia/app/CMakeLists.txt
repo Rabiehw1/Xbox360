@@ -27,6 +27,14 @@ if(WIN32)
     ${CMAKE_CURRENT_SOURCE_DIR}/main_resources.rc
     ${PROJECT_SOURCE_DIR}/src/xenia/base/app_win32.manifest
   )
+  set(opening_assets
+    "${PROJECT_SOURCE_DIR}/assets/branding/waternoose.mp4"
+    "${PROJECT_SOURCE_DIR}/assets/branding/arcadia-startup-v1")
+  add_custom_target(waternoose-branding
+    COMMAND ${CMAKE_COMMAND} -E make_directory "$<TARGET_FILE_DIR:xenia-app>/data"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different ${opening_assets} "$<TARGET_FILE_DIR:xenia-app>/data"
+    VERBATIM)
+  add_dependencies(xenia-app waternoose-branding)
   # Files an .rc names in ICON statements aren't dependency-scanned.
   set_source_files_properties(
     ${CMAKE_CURRENT_SOURCE_DIR}/main_resources.rc
@@ -109,6 +117,7 @@ if(WIN32)
   target_link_libraries(xenia-app PRIVATE
     xenia-apu-xaudio2
     xenia-hid-keyboard
+    mfplat mfreadwrite mfuuid winmm
     uxtheme
   )
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")

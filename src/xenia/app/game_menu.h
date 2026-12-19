@@ -11,6 +11,8 @@
 #define XENIA_APP_GAME_MENU_H_
 
 #include <functional>
+#include <memory>
+#include "xenia/ui/immediate_drawer.h"
 #include <string>
 #include <vector>
 
@@ -121,7 +123,9 @@ class GameMenu : public ui::ImGuiDialog {
 
   Page page_ = Page::kMain;
   bool refocus_ = true;
-  int settings_page_ = 0;
+  std::unique_ptr<ui::ImmediateTexture> art_;
+  bool focus_settings_ = false;
+  int settings_page_ = -1;
   int settings_row_ = 0;
   // Typing into a number or text setting: its index and the text so far.
   int editing_ = -1;

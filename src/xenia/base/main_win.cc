@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include "xenia/base/opening.h"
 #include <cstring>
 
 #include "xenia/base/cvar.h"
@@ -171,7 +172,16 @@ bool ParseWin32LaunchArguments(
 
   LocalFree(wargv);
 
+  // Consume the launcher-only tuple before positional game parsing.
   if (!transparent_options) {
+    for (int i = 1; i + 2 < argc; ++i) {
+      if (std::string(argv[i]) != "--arcadia-startup-v1") continue;
+      opening::power_on = argv[i + 1];
+      opening::cover = std::strtoull(argv[i + 2], nullptr, 10);
+      for (int j = i; j + 3 < argc; ++j) argv[j] = argv[j + 3];
+      argc -= 3;
+      break;
+    }
     cvar::ParseLaunchArguments(argc, argv, positional_usage,
                                positional_options);
   }

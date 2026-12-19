@@ -17,6 +17,8 @@
 
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/emulator_window.h"
+#include "xenia/app/opening.h"
+#include "xenia/base/opening.h"
 #include "xenia/app/game_menu_settings.h"
 #include "xenia/base/assert.h"
 #include "xenia/base/console.h"
@@ -747,7 +749,14 @@ void EmulatorApp::EmulatorThread() {
     }
     // Surface/swap chain must exist before the game thread starts presenting.
     app_context().CallInUIThreadSynchronous(
-        [this]() { emulator_window_->SetupGraphicsSystemPresenterPainting(); });
+        [this]() {
+          emulator_window_->SetupGraphicsSystemPresenterPainting();
+#if XE_PLATFORM_WIN32
+          if (!xe::IsUnattended() && !opening::power_on.empty()) {
+            StartOpening(emulator_window_->imgui_drawer(), emulator_->input_system());
+          }
+#endif
+        });
 
     if (cvars::boot_animation) {
       emulator_->RequestBootAnimation();

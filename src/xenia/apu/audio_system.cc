@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include "xenia/base/opening.h"
 #include "xenia/apu/audio_system.h"
 
 #include <limits>
@@ -356,7 +357,9 @@ void AudioSystem::SubmitFrame(size_t index, float* samples) {
   }
   clients_[index].frames_submitted++;
   clients_[index].frames_processed++;
-  (clients_[index].driver)->SubmitFrame(samples);
+  // Keep the guest audio clock running while the startup soundtrack owns output.
+  static float opening_silence[apu::AudioDriver::kFrameSamplesMax] = {};
+  (clients_[index].driver)->SubmitFrame(opening::active ? opening_silence : samples);
 }
 
 bool AudioSystem::GetClientPerformance(size_t index,

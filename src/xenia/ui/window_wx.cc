@@ -240,12 +240,7 @@ bool WxWindow::OpenImpl() {
   frame_ = new XeniaFrame(nullptr, wxID_ANY, wxString::FromUTF8(GetTitle()),
                           initial_pos, initial_size, wxDEFAULT_FRAME_STYLE);
   ::ShowWindow(static_cast<HWND>(frame_->GetHandle()), SW_HIDE);
-  HICON hicon = LoadIconW(GetModuleHandle(nullptr), L"MAINICON");
-  if (hicon) {
-    wxIcon icon;
-    icon.CreateFromHICON(hicon);
-    frame_->SetIcon(icon);
-  }
+  frame_->SetIcons(wxIconBundle("MAINICON", wxBITMAP_TYPE_ICO_RESOURCE));
 #else
   frame_ = new wxFrame(nullptr, wxID_ANY, wxString::FromUTF8(GetTitle()),
                        initial_pos, initial_size, wxDEFAULT_FRAME_STYLE);
@@ -474,6 +469,10 @@ void WxWindow::LoadAndApplyIcon(const void* buffer, size_t size,
   if (!frame_ || !can_apply_state_in_current_phase) {
     return;
   }
+#if XE_PLATFORM_WIN32
+  // Keep the application identity in the title bar and taskbar during games.
+  return;
+#endif
   if (!buffer || !size) {
 #if XE_PLATFORM_WIN32
     HICON hicon = LoadIconW(GetModuleHandle(nullptr), L"MAINICON");
