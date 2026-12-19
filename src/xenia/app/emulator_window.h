@@ -17,9 +17,11 @@
 #include <vector>
 
 #include "xenia/app/game_library.h"
+#include "xenia/app/game_menu.h"
 #include "xenia/emulator.h"
 #include "xenia/gpu/command_processor.h"
 #include "xenia/kernel/xam/indie_game.h"
+#include "xenia/kernel/xthread.h"
 #include "xenia/ui/imgui_audio_dialog.h"
 #include "xenia/ui/imgui_confirm_dialog.h"
 #include "xenia/ui/imgui_context_menu.h"
@@ -271,6 +273,13 @@ class EmulatorWindow {
   void TogglePerformanceTuningDialog();
   void ToggleDebugSettingsDialog();
   void ToggleContextMenu(bool use_cursor_position = true);
+  // Opens the Arcadia game menu over the paused game, or closes it.
+  void ToggleGameMenu();
+  // Arcadia started this run: it named the data folder and a game. Only the
+  // game menu's caption and footer read it.
+  void set_launched_by_arcadia(bool launched) {
+    launched_by_arcadia_ = launched;
+  }
   void ShowCompatibility();
   void ShowFAQ();
   void ShowBuildCommit();
@@ -314,6 +323,17 @@ class EmulatorWindow {
   ui::ImGuiMusicDialog* music_dialog_ = nullptr;
   ui::ImGuiConfirmDialog* stop_title_dialog_ = nullptr;
   ui::ImGuiContextMenu* context_menu_ = nullptr;
+  GameMenu* game_menu_ = nullptr;
+  // Read by the gamepad thread, which opens the menu.
+  std::atomic<bool> game_menu_open_ = {false};
+  bool launched_by_arcadia_ = false;
+  // The game's threads the menu suspended, resumed when it closes.
+  std::vector<kernel::object_ref<kernel::XThread>> paused_threads_;
+  void PauseGuest();
+  void ResumeGuest();
+  void OnGameMenuAction(GameMenuAction action);
+  void OnGameMenuSetting(const game_menu_settings::Setting& setting);
+  std::vector<GameMenuSave> ListTitleSaves();
   // Wheel turns toward the next detent sent to the dashboard.
   int32_t dash_mouse_wheel_ = 0;
   std::unordered_set<ui::VirtualKey> hotkeys_down_;

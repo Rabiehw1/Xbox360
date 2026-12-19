@@ -83,6 +83,20 @@ void ParseLaunchArguments(int& argc, char**& argv,
     configVar->AddToLaunchOptions(&options);
   }
 
+  // Option names are cvar names, which use underscores: --list-settings is
+  // --list_settings. Only the name before any '=' changes, never a value.
+  for (int i = 1; i < argc; ++i) {
+    char* arg = argv[i];
+    if (arg[0] != '-' || arg[1] != '-') {
+      continue;
+    }
+    for (char* ch = arg + 2; *ch && *ch != '='; ++ch) {
+      if (*ch == '-') {
+        *ch = '_';
+      }
+    }
+  }
+
   try {
     options.positional_help(std::string(positional_help));
     options.parse_positional(positional_options);

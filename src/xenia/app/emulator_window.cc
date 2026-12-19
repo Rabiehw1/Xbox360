@@ -11,6 +11,7 @@
 
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/game_compat_db.h"
+#include "xenia/app/game_menu_settings.h"
 #include "xenia/app/game_title_db.h"
 #include "xenia/app/title_update_check.h"
 #include "xenia/ui/advanced_settings_dialog_wx.h"
@@ -28,6 +29,7 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <fstream>
 #include <set>
 #include <span>
@@ -49,6 +51,7 @@
 #include "xenia/base/platform.h"
 #include "xenia/base/product.h"
 #include "xenia/base/profiling.h"
+#include "xenia/base/string.h"
 #include "xenia/base/system.h"
 #include "xenia/base/threading.h"
 #include "xenia/config.h"
@@ -146,6 +149,7 @@
 #include "xenia/kernel/xam/live_friends.h"
 #include "xenia/kernel/xam/profile_manager.h"
 #include "xenia/kernel/xam/ui/friends_ui.h"
+#include "xenia/kernel/xam/xam_content_device.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_module.h"
 #include "xenia/kernel/xam/xam_state.h"
@@ -220,7 +224,9 @@ DEFINE_bool(fullscreen, false, "Whether to launch the emulator in fullscreen.",
             "Display");
 
 DEFINE_bool(guide_button, true,
-            "Toggle the context menu with the guide button.", "UI");
+            "Hold the Guide button, or Back and Start together, for one second "
+            "to open the game menu.",
+            "UI");
 
 DEFINE_string(
     postprocess_antialiasing, "",
@@ -1802,13 +1808,13 @@ void EmulatorWindow::OnKeyDown(ui::KeyEvent& e) {
     } break;
 
     case ui::VirtualKey::kEscape: {
-      // In game Esc toggles the context menu, which offers leaving fullscreen.
+      // In game Esc opens the game menu, which takes Esc itself while open.
       // Other open dialogs keep Esc to cancel.
       if (emulator_->is_title_open()) {
-        if (!context_menu_ && HasOpenDialogs()) {
+        if (game_menu_ || (!context_menu_ && HasOpenDialogs())) {
           return;
         }
-        ToggleContextMenu(false);
+        ToggleGameMenu();
         break;
       }
       // Allow users to escape fullscreen (but not enter it).
@@ -1930,6 +1936,10 @@ void EmulatorWindow::OnMouseDown(const ui::MouseEvent& e) {
 }
 
 void EmulatorWindow::ToggleContextMenu(bool use_cursor_position) {
+  // The game menu is open over the paused game.
+  if (game_menu_) {
+    return;
+  }
   // If menu is already open, close it instead of opening a new one
   if (context_menu_) {
     context_menu_->CloseMenu();
@@ -2039,6 +2049,147 @@ void EmulatorWindow::ToggleContextMenu(bool use_cursor_position) {
 
   // Show menu centered (ImGui handles positioning)
   context_menu->Show();
+}
+
+void EmulatorWindow::ToggleGameMenu() {
+  if (game_menu_) {
+    game_menu_->RequestClose();
+    return;
+  }
+  if (!emulator_->is_title_open() || emulator_->is_relaunching()) {
+    return;
+  }
+  if (context_menu_) {
+    context_menu_->CloseMenu();
+    context_menu_ = nullptr;
+  }
+
+  PauseGuest();
+  GameMenuContext context;
+  context.emulator = std::string(xe::product::kName);
+  context.launched_by_arcadia = launched_by_arcadia_;
+  context.can_change_disc = emulator_->UsesEmulatedDrive();
+  auto* menu = new GameMenu(
+      imgui_drawer(), emulator_->input_system(), std::move(context),
+      [this](GameMenuAction action) { OnGameMenuAction(action); },
+      [this](const game_menu_settings::Setting& setting) {
+        OnGameMenuSetting(setting);
+      },
+      [this]() { return ListTitleSaves(); });
+  menu->SetOnCloseCallback([this]() {
+    game_menu_ = nullptr;
+    game_menu_open_ = false;
+    ResumeGuest();
+  });
+  game_menu_ = menu;
+  game_menu_open_ = true;
+}
+
+void EmulatorWindow::PauseGuest() {
+  kernel::KernelState* kernel_state = emulator_->kernel_state();
+  if (!kernel_state || !paused_threads_.empty()) {
+    return;
+  }
+  // The game's own suspend, counted per thread, so a thread the game
+  // suspended stays suspended after the menu resumes it. Host threads (the
+  // GPU, audio and input workers) keep running and keep the picture up.
+  auto threads =
+      kernel_state->object_table()->GetObjectsByType<kernel::XThread>(
+          kernel::XObject::Type::Thread);
+  for (auto& thread : threads) {
+    if (thread->is_host_thread()) {
+      continue;
+    }
+    if (XSUCCEEDED(thread->Suspend())) {
+      paused_threads_.push_back(std::move(thread));
+    }
+  }
+}
+
+void EmulatorWindow::ResumeGuest() {
+  for (auto& thread : paused_threads_) {
+    thread->Resume();
+  }
+  paused_threads_.clear();
+}
+
+void EmulatorWindow::OnGameMenuAction(GameMenuAction action) {
+  switch (action) {
+    case GameMenuAction::kResume:
+      break;
+    case GameMenuAction::kScreenshot:
+      TakeScreenshot();
+      break;
+    case GameMenuAction::kRestart:
+      if (emulator_->is_title_open() &&
+          !emulator_->last_launch_path().empty()) {
+        RunTitle(emulator_->last_launch_path());
+      }
+      break;
+    case GameMenuAction::kChangeDisc:
+      emulator_->ChangeDisc();
+      break;
+    case GameMenuAction::kReturnToLibrary:
+      // Arcadia waits for the process to exit.
+      window_->RequestClose();
+      break;
+  }
+}
+
+void EmulatorWindow::OnGameMenuSetting(
+    const game_menu_settings::Setting& setting) {
+  // The window and the presenter don't watch their cvars.
+  if (setting.key == "fullscreen") {
+    SetFullscreen(cvars::fullscreen);
+  }
+  if (setting.section == "Display") {
+    ApplyDisplayConfigForCvars();
+  }
+}
+
+std::vector<GameMenuSave> EmulatorWindow::ListTitleSaves() {
+  std::vector<GameMenuSave> saves;
+  kernel::KernelState* kernel_state = emulator_->kernel_state();
+  const uint32_t title_id = emulator_->title_id();
+  if (!kernel_state || !title_id) {
+    return saves;
+  }
+  auto* content_manager = kernel_state->xam_state()->content_manager();
+  auto* profile_manager = kernel_state->xam_state()->profile_manager();
+  constexpr uint32_t kHardDrive =
+      static_cast<uint32_t>(kernel::xam::DummyDeviceId::HDD);
+  for (const uint64_t xuid : content_manager->ListContentXuids()) {
+    std::string owner = "Shared";
+    if (xuid) {
+      const auto* profile = profile_manager->GetProfile(xuid);
+      owner = profile ? profile->name() : fmt::format("{:016X}", xuid);
+    }
+    for (const auto& data : content_manager->ListContent(
+             kHardDrive, xuid, title_id, XContentType::kSavedGame)) {
+      GameMenuSave save;
+      save.title = xe::to_utf8(data.display_name());
+      if (save.title.empty()) {
+        save.title = data.file_name();
+      }
+      save.detail = owner;
+      kernel::xam::ContentAttributes attributes = {};
+      if (XSUCCEEDED(
+              content_manager->GetContentAttributes(xuid, data, &attributes)) &&
+          attributes.last_write_time) {
+        // File time, 100 ns since 1601.
+        constexpr uint64_t kUnixEpochSeconds = 11644473600ull;
+        const std::time_t written = static_cast<std::time_t>(
+            attributes.last_write_time / 10000000ull - kUnixEpochSeconds);
+        save.detail +=
+            fmt::format(", {:%Y-%m-%d %H:%M}", *std::localtime(&written));
+      }
+      save.erase = [content_manager, xuid, data]() {
+        return content_manager->DeleteContent(xuid, data) == X_ERROR_SUCCESS;
+      };
+      saves.push_back(std::move(save));
+    }
+  }
+  return saves;
 }
 
 void EmulatorWindow::OnMouseUp(const ui::MouseEvent& e) {
@@ -3956,6 +4107,15 @@ void EmulatorWindow::PollGamepads() {
   // activate buttons (which must never repeat).
   std::array<uint16_t, XUserMaxUserCount> previous_buttons{};
 
+  // Holding Guide, or Back and Start together, this long opens the game menu,
+  // once per hold. A tap never does, so a game's own use of the buttons is
+  // left alone.
+  constexpr std::chrono::milliseconds menu_hold_time(1000);
+  constexpr uint16_t kBackStart = X_INPUT_GAMEPAD_BACK | X_INPUT_GAMEPAD_START;
+  std::array<std::chrono::steady_clock::time_point, XUserMaxUserCount>
+      menu_hold_since{};
+  std::array<bool, XUserMaxUserCount> menu_hold_fired{};
+
   // A held direction repeats like a key: one move, a pause, then a steady
   // stream, so crossing a long list doesn't mean tapping. Timed rather than
   // counted in ticks so the rate holds if thread_delay changes.
@@ -3986,10 +4146,24 @@ void EmulatorWindow::PollGamepads() {
         if (controller_states[user_index].first) {
           uint16_t buttons =
               controller_states[user_index].second.gamepad.buttons;
-          // Guide alone toggles the context menu, once per press.
-          if (cvars::guide_button && buttons == X_INPUT_GAMEPAD_GUIDE &&
-              previous_buttons[user_index] != X_INPUT_GAMEPAD_GUIDE) {
-            app_context_.CallInUIThread([this]() { ToggleContextMenu(false); });
+          // The open menu closes on Guide itself and blocks this read.
+          const bool menu_buttons =
+              buttons == X_INPUT_GAMEPAD_GUIDE || buttons == kBackStart;
+          if (cvars::guide_button && menu_buttons && !game_menu_open_ &&
+              emulator_->is_title_open()) {
+            const auto now = std::chrono::steady_clock::now();
+            if (buttons != previous_buttons[user_index]) {
+              menu_hold_since[user_index] = now;
+              menu_hold_fired[user_index] = false;
+            } else if (!menu_hold_fired[user_index] &&
+                       now - menu_hold_since[user_index] >= menu_hold_time) {
+              menu_hold_fired[user_index] = true;
+              app_context_.CallInUIThread([this]() {
+                if (!game_menu_) {
+                  ToggleGameMenu();
+                }
+              });
+            }
           }
 
           // Game list navigation: only when no title is running. Edge-detect

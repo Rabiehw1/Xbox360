@@ -16,7 +16,7 @@ Every push to `main` builds a release: [Latest](https://github.com/Rabiehw1/xbox
 ◦ [All](https://github.com/Rabiehw1/xbox360/releases). Unzip `waternoose-<version>-windows-x86_64.zip`
 anywhere and run `waternoose.exe`.
 
-Needs 64-bit Windows 10 or 11, a CPU with AVX, and a graphics card with Direct3D 12 or Vulkan.
+Needs 64-bit Windows 10 or 11, a CPU with AVX, and a graphics card with Vulkan.
 
 ## Games and keys
 
@@ -50,6 +50,22 @@ Formats: `.iso`, `.xex` (extracted games), Games on Demand / Arcade packages (ST
   folder this way. The Documents folder is never used.
 - `--fullscreen` starts in full screen.
 - `--version` prints `Waternoose <version>` and exits.
+- `--list-settings` prints every setting as JSON (the catalogue Arcadia reads) and exits.
+
+## Game menu
+
+Hold the controller's **Guide** button for one second (or **Back** and **Start** together, for
+controllers without one), or press **Escape**, to pause the game and open the menu Arcadia's
+emulators share: Resume game, Controllers, Settings, Change disc (dashboard only), Screenshot,
+Restart game, Manage saves and Return to library (Quit Waternoose when not started by Arcadia).
+Save state and Load state stay greyed out: the Xbox 360 core keeps no save states. B, Guide or
+Escape closes the menu or goes back a page.
+
+**Settings** holds every setting, on pages: Video, Audio, Controllers, System, Network and
+Interface first, then one page per setting group. LB and RB change page; left and right change a
+value; A toggles, picks the next choice, or types a number or text. Changes are saved to
+`waternoose.config.toml` at once. **Manage saves** lists the game's saved games for every profile;
+A, then A again, deletes one.
 
 ## Online
 

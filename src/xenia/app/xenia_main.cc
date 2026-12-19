@@ -17,6 +17,7 @@
 
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/emulator_window.h"
+#include "xenia/app/game_menu_settings.h"
 #include "xenia/base/assert.h"
 #include "xenia/base/console.h"
 #include "xenia/base/cvar.h"
@@ -105,6 +106,11 @@ DECLARE_bool(disable_ui);
 DEFINE_bool(discord, false, "Enable Discord rich presence", "General");
 
 DEFINE_transient_bool(version, false, "Print the name and version and exit.",
+                      "General");
+
+DEFINE_transient_bool(list_settings, false,
+                      "Print every setting as JSON, the catalogue Arcadia "
+                      "reads, and exit.",
                       "General");
 
 DECLARE_bool(widescreen);
@@ -430,6 +436,14 @@ std::vector<std::unique_ptr<hid::InputDriver>> EmulatorApp::CreateInputDrivers(
 }
 
 bool EmulatorApp::PrintInformation() {
+  if (cvars::list_settings) {
+    if (xe::BeginConsoleOutput()) {
+      const std::string catalogue = app::game_menu_settings::CatalogueJson();
+      std::fwrite(catalogue.data(), 1, catalogue.size(), stdout);
+      xe::EndConsoleOutput();
+    }
+    return true;
+  }
   if (!cvars::version) {
     return false;
   }
@@ -470,6 +484,10 @@ bool EmulatorApp::OnInitialize() {
   // otherwise (Arcadia passes its data folder); the Documents folder is never
   // used.
   std::filesystem::path storage_root = cvars::storage_root;
+  // Before the config loads, a storage root can only come from the command
+  // line: Arcadia names its data folder and the game.
+  const bool launched_by_arcadia =
+      !storage_root.empty() && !cvars::target.empty();
   if (storage_root.empty()) {
     storage_root = xe::filesystem::GetExecutableFolder();
   }
@@ -544,6 +562,7 @@ bool EmulatorApp::OnInitialize() {
     XELOGE("Failed to create the main emulator window");
     return false;
   }
+  emulator_window_->set_launched_by_arcadia(launched_by_arcadia);
 
   emulator_thread_quit_requested_.store(false, std::memory_order_relaxed);
   emulator_thread_event_ = xe::threading::Event::CreateAutoResetEvent(false);

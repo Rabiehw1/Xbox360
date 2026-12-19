@@ -207,6 +207,9 @@ endif()
 # Bake icons into the app binary (font lives with xenia-ui).
 xe_embed_binary_assets(xenia-app
     "${PROJECT_SOURCE_DIR}/assets/icons" icons)
+# The game menu's fonts: Roboto (Apache 2.0) and Font Awesome (SIL OFL 1.1).
+xe_embed_binary_assets(xenia-app
+    "${PROJECT_SOURCE_DIR}/assets/game_menu" game_menu)
 
 # Bake game-compat data (compatibility_data.json from xenia-canary/game-compatibility).
 xe_embed_compressed_bundle(xenia-app

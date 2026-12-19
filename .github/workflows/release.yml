@@ -170,12 +170,35 @@ jobs:
           throw "waternoose.exe does not answer as Waternoose $env:VERSION"
         }
 
+        # The settings catalogue Arcadia shows for the Xbox 360 (README, "Game menu").
+        $out = "xbox360-settings.json"
+        $p = Start-Process -FilePath ".\package\waternoose.exe" -ArgumentList "--list-settings" `
+               -RedirectStandardOutput $out -WindowStyle Hidden -Wait -PassThru
+        if ($p.ExitCode -ne 0) { throw "waternoose.exe --list-settings exited with $($p.ExitCode)" }
+        $settings = Get-Content $out -Raw | ConvertFrom-Json
+        "waternoose.exe --list-settings: $($settings.Count) settings"
+        if ($settings.Count -lt 100) { throw "waternoose.exe lists too few settings" }
+        foreach ($s in $settings) {
+          if (-not $s.section -or -not $s.key -or -not $s.title -or -not $s.page) {
+            throw "waternoose.exe lists an incomplete setting: $($s | ConvertTo-Json -Compress)"
+          }
+          if ($s.kind -eq "enum" -and $s.choices -notcontains $s.default) {
+            throw "$($s.section).$($s.key): default $($s.default) is not one of its choices"
+          }
+        }
+        foreach ($key in "Display.fullscreen", "APU.volume", "Network.network_transport", "UI.guide_button") {
+          if (-not ($settings | Where-Object { "$($_.section).$($_.key)" -eq $key })) {
+            throw "$key missing from the catalogue"
+          }
+        }
+
     - uses: actions/upload-artifact@v4
       with:
         name: waternoose-windows-x86_64
         path: |
           waternoose-${{ env.VERSION }}-windows-x86_64.zip
           waternoose-${{ env.VERSION }}-windows-x86_64-symbols.zip
+          xbox360-settings.json
 
   publish:
     permissions:
@@ -211,8 +234,9 @@ jobs:
           echo
           echo "- **Waternoose (Xbox 360):** \`waternoose-${VERSION}-windows-x86_64.zip\`"
           echo "- **Launchers:** \`manifest.json\` lists the files with hashes; \`SHA256SUMS\` covers everything"
+          echo "- **Settings catalogue:** \`xbox360-settings.json\`, Arcadia's list of every setting"
           echo
-          echo "64-bit Windows 10 or 11, a CPU with AVX, a GPU with Direct3D 12 or Vulkan."
+          echo "64-bit Windows 10 or 11, a CPU with AVX, a GPU with Vulkan."
           echo "Decrypted games run without keys; encrypted ones need your own \`keys.txt\` (README)."
           echo "Waternoose started from a clean copy of [Xenia Edge](https://github.com/has207/xenia-edge) (BSD-3-Clause)."
           echo

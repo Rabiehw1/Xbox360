@@ -1,0 +1,661 @@
+/**
+ ******************************************************************************
+ * Waternoose : Xbox 360 emulator, based on Xenia                             *
+ ******************************************************************************
+ * Copyright 2026 Waternoose contributors. All rights reserved.               *
+ * Released under the BSD license - see LICENSE in the root for more details. *
+ ******************************************************************************
+ */
+
+#include "xenia/app/game_menu.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string_view>
+#include <utility>
+
+#include "third_party/fmt/include/fmt/format.h"
+#include "third_party/imgui/imgui.h"
+#include "third_party/imgui/imgui_internal.h"
+#include "xenia/app/game_menu_settings.h"
+#include "xenia/hid/input_system.h"
+#include "xenia/ui/imgui_drawer.h"
+
+// Generated from assets/game_menu by xe_embed_binary_assets.
+#include "embedded_game_menu.h"
+
+namespace xe {
+namespace app {
+namespace {
+
+namespace settings = game_menu_settings;
+
+// Font Awesome 6 code points (U+F144 and so on), as UTF-8.
+constexpr const char* kIconCirclePlay = "\xef\x85\x84";
+constexpr const char* kIconDownload = "\xef\x80\x99";
+constexpr const char* kIconClockRotateLeft = "\xef\x87\x9a";
+constexpr const char* kIconGamepad = "\xef\x84\x9b";
+constexpr const char* kIconGears = "\xef\x82\x85";
+constexpr const char* kIconCompactDisc = "\xef\x94\x9f";
+constexpr const char* kIconCamera = "\xef\x80\xb0";
+constexpr const char* kIconArrowsRotate = "\xef\x80\xa1";
+constexpr const char* kIconFloppyDisk = "\xef\x83\x87";
+constexpr const char* kIconArrowLeft = "\xef\x81\xa0";
+
+// The colours and sizes every Arcadia emulator's menu uses.
+constexpr ImU32 kBlue = IM_COL32(15, 35, 173, 255);
+constexpr ImU32 kPaper = IM_COL32(249, 246, 241, 255);
+constexpr ImU32 kInk = IM_COL32(24, 24, 25, 255);
+constexpr ImU32 kBorder = IM_COL32(179, 174, 165, 255);
+constexpr ImU32 kHover = IM_COL32(226, 231, 252, 255);
+constexpr ImU32 kDisabledText = IM_COL32(160, 156, 150, 255);
+constexpr ImU32 kDim = IM_COL32(0, 0, 0, 90);
+constexpr ImVec4 kGrey(0.4f, 0.4f, 0.4f, 1.0f);
+
+constexpr float kCardWidth = 720.0f;
+constexpr float kTitleSize = 26.0f;
+constexpr float kTileSize = 34.0f;
+constexpr float kCaptionSize = 16.0f;
+constexpr float kRowSize = 24.0f;
+constexpr float kHintSize = 18.0f;
+constexpr float kTileLines = 1.85f;
+constexpr int kVisibleRows = 12;
+// Frames a key that ended typing stays out of page navigation.
+constexpr int kCancelGuardFrames = 2;
+
+std::string Upper(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(), [](unsigned char ch) {
+    return static_cast<char>(std::toupper(ch));
+  });
+  return text;
+}
+
+std::string TileLabel(const char* icon, std::string_view text) {
+  return fmt::format("{}  {}", icon, text);
+}
+
+bool Pressed(ImGuiKey key, ImGuiKey gamepad, bool repeat = true) {
+  return ImGui::IsKeyPressed(key, repeat) ||
+         ImGui::IsKeyPressed(gamepad, repeat);
+}
+
+bool IsTyped(settings::Kind kind) {
+  return kind == settings::Kind::kInteger || kind == settings::Kind::kNumber ||
+         kind == settings::Kind::kString;
+}
+
+const ui::embedded_game_menu::Asset* FindAsset(std::string_view name) {
+  for (size_t i = 0; i < ui::embedded_game_menu::kAllCount; ++i) {
+    if (name == ui::embedded_game_menu::kAll[i].name) {
+      return &ui::embedded_game_menu::kAll[i];
+    }
+  }
+  return nullptr;
+}
+
+ImFont* AddEmbeddedFont(ImFontAtlas* atlas, std::string_view name,
+                        bool merge = false) {
+  const auto* asset = FindAsset(name);
+  if (!asset) {
+    return nullptr;
+  }
+  ImFontConfig config;
+  // The embedded bytes outlive the atlas.
+  config.FontDataOwnedByAtlas = false;
+  config.MergeMode = merge;
+  return atlas->AddFontFromMemoryTTF(const_cast<unsigned char*>(asset->data),
+                                     static_cast<int>(asset->size), 0.0f,
+                                     &config);
+}
+
+}  // namespace
+
+GameMenu::GameMenu(ui::ImGuiDrawer* drawer, hid::InputSystem* input_system,
+                   GameMenuContext context, ActionHandler on_action,
+                   SettingHandler on_setting, SaveLister list_saves)
+    : ui::ImGuiDialog(drawer),
+      input_system_(input_system),
+      context_(std::move(context)),
+      on_action_(std::move(on_action)),
+      on_setting_(std::move(on_setting)),
+      list_saves_(std::move(list_saves)) {
+  if (input_system_) {
+    input_system_->AddUIInputBlocker();
+  }
+  LoadFonts();
+  // The key that opened the menu is still down.
+  ignore_cancel_frames_ = kCancelGuardFrames;
+}
+
+GameMenu::~GameMenu() {
+  if (input_system_) {
+    input_system_->RemoveUIInputBlocker();
+  }
+}
+
+void GameMenu::LoadFonts() {
+  // Added once per atlas, outside a frame, and kept for later menus.
+  static std::map<ImFontAtlas*, std::pair<ImFont*, ImFont*>> loaded;
+  ImFontAtlas* atlas = GetIO().Fonts;
+  auto it = loaded.find(atlas);
+  if (it == loaded.end()) {
+    ImFont* text = AddEmbeddedFont(atlas, "RobotoCondensed-Regular.ttf");
+    if (text) {
+      AddEmbeddedFont(atlas, "font_awesome_6_1_1_solid.min.otf", true);
+    }
+    ImFont* caption = AddEmbeddedFont(atlas, "Roboto-Medium.ttf");
+    it = loaded.emplace(atlas, std::make_pair(text, caption)).first;
+  }
+  text_font_ = it->second.first;
+  caption_font_ = it->second.second ? it->second.second : text_font_;
+}
+
+void GameMenu::OnClose() {
+  if (on_close_) {
+    on_close_();
+  }
+  // After the game resumes and the dialog is gone, as a tile asks.
+  if (pending_action_) {
+    imgui_drawer()->PostDeferredCallback(std::move(pending_action_));
+  }
+}
+
+void GameMenu::Choose(GameMenuAction action) {
+  if (action != GameMenuAction::kResume && on_action_) {
+    pending_action_ = [handler = on_action_, action]() { handler(action); };
+  }
+  Close();
+}
+
+void GameMenu::ShowPage(Page page) {
+  page_ = page;
+  refocus_ = true;
+  confirm_save_ = -1;
+  editing_ = -1;
+  notice_.clear();
+  if (page == Page::kSaves) {
+    saves_ = list_saves_ ? list_saves_() : std::vector<GameMenuSave>{};
+  }
+}
+
+bool GameMenu::GuidePressed() {
+  if (!input_system_) {
+    return false;
+  }
+  bool down = false;
+  for (uint32_t user_index = 0; user_index < XUserMaxUserCount; ++user_index) {
+    hid::X_INPUT_STATE state;
+    if (input_system_->GetStateForUI(user_index, 1, &state) ==
+            X_ERROR_SUCCESS &&
+        (state.gamepad.buttons & hid::X_INPUT_GAMEPAD_GUIDE)) {
+      down = true;
+      break;
+    }
+  }
+  const bool pressed = down && !guide_down_;
+  guide_down_ = down;
+  return pressed;
+}
+
+bool GameMenu::CancelPressed() const {
+  if (ignore_cancel_frames_ > 0 || editing_ >= 0) {
+    return false;
+  }
+  return ImGui::IsKeyPressed(ImGuiKey_Escape, false) ||
+         ImGui::IsKeyPressed(ImGuiKey_GamepadFaceRight, false);
+}
+
+void GameMenu::OnDraw(ImGuiIO& io) {
+  // A key held from before opening, or from typing, counts once it is up.
+  if (ignore_cancel_frames_ > 0 && !ImGui::IsKeyDown(ImGuiKey_Escape) &&
+      !ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight)) {
+    --ignore_cancel_frames_;
+  }
+
+  // Guide closes the menu from any page, even while typing.
+  if (GuidePressed()) {
+    Choose(GameMenuAction::kResume);
+    return;
+  }
+
+  // The drawer scales text with the window size; the card follows the
+  // display's DPI only, which the logical display size already carries.
+  ImGuiStyle& style = ImGui::GetStyle();
+  const float font_scale = style.FontScaleMain;
+  style.FontScaleMain = 1.0f;
+
+  ImGui::GetBackgroundDrawList()->AddRectFilled(ImVec2(0, 0), io.DisplaySize,
+                                                kDim);
+
+  const float width =
+      std::max(1.0f, std::min(kCardWidth, io.DisplaySize.x - 16.0f));
+  ImGui::SetNextWindowPos(
+      ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f),
+      ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+  ImGui::SetNextWindowSize(ImVec2(width, 0.0f), ImGuiCond_Always);
+  if (refocus_) {
+    ImGui::SetNextWindowFocus();
+  }
+
+  ImGui::PushStyleColor(ImGuiCol_WindowBg, kPaper);
+  ImGui::PushStyleColor(ImGuiCol_Text, kInk);
+  ImGui::PushStyleColor(ImGuiCol_Separator, kBorder);
+  ImGui::PushStyleColor(ImGuiCol_Border, kBorder);
+  ImGui::PushStyleColor(ImGuiCol_NavCursor, kBlue);
+  ImGui::PushStyleColor(ImGuiCol_FrameBg, IM_COL32_WHITE);
+  ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, kHover);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 8.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 6.0f);
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12.0f, 12.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8.0f, 8.0f));
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
+  ImGui::PushFont(text_font_, kRowSize);
+
+  constexpr ImGuiWindowFlags kFlags =
+      ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+      ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings;
+  if (ImGui::Begin("##waternoose-game-menu", nullptr, kFlags)) {
+    switch (page_) {
+      case Page::kMain:
+        DrawMain();
+        break;
+      case Page::kSettings:
+        DrawSettings();
+        break;
+      case Page::kSaves:
+        DrawSaves();
+        break;
+    }
+  }
+  ImGui::End();
+
+  ImGui::PopFont();
+  ImGui::PopStyleVar(5);
+  ImGui::PopStyleColor(7);
+  style.FontScaleMain = font_scale;
+}
+
+void GameMenu::DrawHeader(const char* title) {
+  ImGui::PushFont(text_font_, kTitleSize);
+  ImGui::TextUnformatted(title);
+  ImGui::PopFont();
+  ImGui::SameLine();
+  const float close_width =
+      ImGui::CalcTextSize("x").x + 2.0f * ImGui::GetStyle().FramePadding.x;
+  ImGui::SetCursorPosX(
+      ImGui::GetCursorPosX() +
+      std::max(0.0f, ImGui::GetContentRegionAvail().x - close_width));
+  // Mouse only: controllers close with B or Guide.
+  ImGui::PushItemFlag(ImGuiItemFlags_NoNav, true);
+  ImGui::PushStyleColor(ImGuiCol_Button, kPaper);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, kHover);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, kHover);
+  if (ImGui::Button("x##close-game-menu")) {
+    Choose(GameMenuAction::kResume);
+  }
+  ImGui::PopStyleColor(3);
+  ImGui::PopItemFlag();
+
+  const std::string name = Upper(context_.emulator);
+  const std::string caption =
+      context_.launched_by_arcadia ? "ARCADIA / " + name : name;
+  ImGui::PushFont(caption_font_, kCaptionSize);
+  ImGui::TextColored(kGrey, "%s", caption.c_str());
+  ImGui::PopFont();
+}
+
+bool GameMenu::Tile(const char* label, float width, float height, bool footer) {
+  const bool focused = ImGui::GetCurrentContext()->NavId == ImGui::GetID(label);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, footer ? 0.0f : 1.0f);
+  ImGui::PushStyleColor(ImGuiCol_Border, kBorder);
+  ImGui::PushStyleColor(ImGuiCol_Button, focused ? kBlue : kPaper);
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, focused ? kBlue : kHover);
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, kBlue);
+  ImGui::PushStyleColor(ImGuiCol_Text,
+                        focused ? IM_COL32_WHITE : (footer ? kBlue : kInk));
+  ImGui::PushStyleColor(ImGuiCol_TextDisabled, kDisabledText);
+  const bool pressed = ImGui::Button(label, ImVec2(width, height));
+  ImGui::PopStyleColor(6);
+  ImGui::PopStyleVar();
+  return pressed;
+}
+
+void GameMenu::DrawMain() {
+  DrawHeader("Game menu");
+
+  const float panel = ImGui::GetContentRegionAvail().x;
+  const float half = (panel - ImGui::GetStyle().ItemSpacing.x) * 0.5f;
+  ImGui::PushFont(text_font_, kTileSize);
+  const float height = ImGui::GetTextLineHeightWithSpacing() * kTileLines;
+
+  if (refocus_) {
+    ImGui::SetKeyboardFocusHere();
+    ImGui::SetNavCursorVisibleAfterMove();
+    refocus_ = false;
+  }
+  if (Tile(TileLabel(kIconCirclePlay, "Resume game").c_str(), panel, height)) {
+    Choose(GameMenuAction::kResume);
+  }
+
+  // The Xbox 360 core keeps no save states.
+  ImGui::BeginDisabled();
+  Tile(TileLabel(kIconDownload, "Save state").c_str(), half, height);
+  ImGui::SameLine();
+  Tile(TileLabel(kIconClockRotateLeft, "Load state").c_str(), half, height);
+  ImGui::EndDisabled();
+
+  if (Tile(TileLabel(kIconGamepad, "Controllers").c_str(), half, height)) {
+    const auto& pages = settings::GetPages();
+    const auto at = std::find(pages.begin(), pages.end(), "Controllers");
+    settings_page_ =
+        at == pages.end() ? 0 : static_cast<int>(at - pages.begin());
+    settings_row_ = 0;
+    ShowPage(Page::kSettings);
+  }
+  ImGui::SameLine();
+  if (Tile(TileLabel(kIconGears, "Settings").c_str(), half, height)) {
+    settings_row_ = 0;
+    ShowPage(Page::kSettings);
+  }
+
+  ImGui::BeginDisabled(!context_.can_change_disc);
+  if (Tile(TileLabel(kIconCompactDisc, "Change disc").c_str(), half, height)) {
+    Choose(GameMenuAction::kChangeDisc);
+  }
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (Tile(TileLabel(kIconCamera, "Screenshot").c_str(), half, height)) {
+    Choose(GameMenuAction::kScreenshot);
+  }
+
+  if (Tile(TileLabel(kIconArrowsRotate, "Restart game").c_str(), half,
+           height)) {
+    Choose(GameMenuAction::kRestart);
+  }
+  ImGui::SameLine();
+  if (Tile(TileLabel(kIconFloppyDisk, "Manage saves").c_str(), half, height)) {
+    ShowPage(Page::kSaves);
+  }
+
+  ImGui::Spacing();
+  ImGui::Separator();
+  const std::string quit = context_.launched_by_arcadia
+                               ? std::string("Return to library")
+                               : "Quit " + context_.emulator;
+  if (Tile(TileLabel(kIconArrowLeft, quit).c_str(), panel, height, true)) {
+    Choose(GameMenuAction::kReturnToLibrary);
+  }
+  ImGui::PopFont();
+
+  if (CancelPressed()) {
+    Choose(GameMenuAction::kResume);
+  }
+}
+
+bool GameMenu::Row(const char* id, const std::string& title,
+                   const std::string& value, float width, float height,
+                   bool enabled, bool adjustable) {
+  const ImVec2 start = ImGui::GetCursorScreenPos();
+  const bool focused = ImGui::GetCurrentContext()->NavId == ImGui::GetID(id);
+  ImGui::PushStyleColor(ImGuiCol_Header, kBlue);
+  ImGui::PushStyleColor(ImGuiCol_HeaderHovered, focused ? kBlue : kHover);
+  ImGui::PushStyleColor(ImGuiCol_HeaderActive, kBlue);
+  ImGui::BeginDisabled(!enabled);
+  const bool pressed = ImGui::Selectable(id, focused, ImGuiSelectableFlags_None,
+                                         ImVec2(width, height));
+  ImGui::EndDisabled();
+  ImGui::PopStyleColor(3);
+
+  const ImU32 text = !enabled ? kDisabledText : focused ? IM_COL32_WHITE : kInk;
+  const ImU32 accent = !enabled  ? kDisabledText
+                       : focused ? IM_COL32_WHITE
+                                 : kBlue;
+  const float pad = ImGui::GetStyle().FramePadding.x;
+  const float y = start.y + (height - ImGui::GetTextLineHeight()) * 0.5f;
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  if (!value.empty()) {
+    // Arrows show that left and right change the focused value.
+    const std::string shown = focused && adjustable
+                                  ? "\xe2\x80\xb9  " + value + "  \xe2\x80\xba"
+                                  : value;
+    const float value_width = ImGui::CalcTextSize(shown.c_str()).x;
+    const float value_x =
+        std::max(start.x + width * 0.45f, start.x + width - pad - value_width);
+    draw->PushClipRect(ImVec2(value_x, start.y),
+                       ImVec2(start.x + width - pad, start.y + height), true);
+    draw->AddText(ImVec2(value_x, y), accent, shown.c_str());
+    draw->PopClipRect();
+    draw->PushClipRect(start, ImVec2(value_x - pad, start.y + height), true);
+    draw->AddText(ImVec2(start.x + pad, y), text, title.c_str());
+    draw->PopClipRect();
+  } else {
+    draw->AddText(ImVec2(start.x + pad, y), text, title.c_str());
+  }
+  return pressed;
+}
+
+bool GameMenu::DrawEditRow(const settings::Setting& setting, float width,
+                           float height) {
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(setting.title.c_str());
+  ImGui::SameLine(width * 0.45f);
+  ImGui::SetNextItemWidth(width - width * 0.45f);
+  if (!edit_started_) {
+    ImGui::SetKeyboardFocusHere();
+    edit_started_ = true;
+  }
+  char buffer[1024];
+  std::snprintf(buffer, sizeof(buffer), "%s", edit_text_.c_str());
+  ImGuiInputTextFlags flags =
+      ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll;
+  if (setting.kind == settings::Kind::kInteger) {
+    flags |= ImGuiInputTextFlags_CharsDecimal;
+  } else if (setting.kind == settings::Kind::kNumber) {
+    flags |= ImGuiInputTextFlags_CharsScientific;
+  }
+  const bool entered =
+      ImGui::InputText("##edit-setting", buffer, sizeof(buffer), flags);
+  edit_text_ = buffer;
+  if (entered) {
+    if (settings::SetValue(setting, edit_text_)) {
+      notice_.clear();
+      if (on_setting_) {
+        on_setting_(setting);
+      }
+    } else {
+      notice_ = fmt::format("\"{}\" isn't a value {} accepts.", edit_text_,
+                            setting.title);
+    }
+    return false;
+  }
+  // Escape or a click elsewhere leaves without changing anything.
+  return !ImGui::IsItemDeactivated();
+}
+
+void GameMenu::DrawSettings() {
+  const auto& all = settings::GetSettings();
+  const auto& pages = settings::GetPages();
+  if (pages.empty()) {
+    ShowPage(Page::kMain);
+    return;
+  }
+
+  if (editing_ < 0) {
+    const bool previous = Pressed(ImGuiKey_PageUp, ImGuiKey_GamepadL1, false);
+    if (previous || Pressed(ImGuiKey_PageDown, ImGuiKey_GamepadR1, false)) {
+      const int count = static_cast<int>(pages.size());
+      settings_page_ =
+          ((settings_page_ + (previous ? -1 : 1)) % count + count) % count;
+      settings_row_ = 0;
+      refocus_ = true;
+      notice_.clear();
+    }
+  }
+  settings_page_ =
+      std::clamp(settings_page_, 0, static_cast<int>(pages.size()) - 1);
+  const std::string& page = pages[settings_page_];
+
+  const std::string title =
+      fmt::format("{}   ({} of {})", page, settings_page_ + 1, pages.size());
+  DrawHeader(title.c_str());
+  ImGui::PushFont(text_font_, kHintSize);
+  ImGui::TextColored(kGrey, "%s",
+                     "LB / RB: page    Left / right: change    A: choose or "
+                     "type    B: back");
+  ImGui::PopFont();
+  ImGui::Separator();
+
+  const ImGuiIO& io = ImGui::GetIO();
+  const float width = ImGui::GetContentRegionAvail().x;
+  const float row_height = ImGui::GetTextLineHeight() * 1.6f;
+  const float list_height =
+      std::min(io.DisplaySize.y * 0.55f, row_height * kVisibleRows);
+  const settings::Setting* focused = nullptr;
+
+  ImGui::BeginChild("##settings-rows", ImVec2(0.0f, list_height),
+                    ImGuiChildFlags_NavFlattened);
+  int row = 0;
+  for (size_t index = 0; index < all.size(); ++index) {
+    const settings::Setting& setting = all[index];
+    if (setting.page != page) {
+      continue;
+    }
+    if (editing_ == static_cast<int>(index)) {
+      focused = &setting;
+      if (!DrawEditRow(setting, width, row_height)) {
+        editing_ = -1;
+        refocus_ = true;
+        ignore_cancel_frames_ = kCancelGuardFrames;
+      }
+      ++row;
+      continue;
+    }
+    if (refocus_ && editing_ < 0 && row == settings_row_) {
+      ImGui::SetKeyboardFocusHere();
+      ImGui::SetNavCursorVisibleAfterMove();
+      refocus_ = false;
+    }
+    const std::string value = settings::GetValue(setting);
+    const std::string id = fmt::format("##setting-{}", index);
+    const bool pressed =
+        Row(id.c_str(), setting.title, settings::ValueLabel(setting, value),
+            width, row_height, editing_ < 0, !IsTyped(setting.kind));
+    if (ImGui::IsItemFocused() && editing_ < 0) {
+      settings_row_ = row;
+      focused = &setting;
+      int direction = 0;
+      const bool steps = setting.kind != settings::Kind::kString;
+      if (steps && Pressed(ImGuiKey_LeftArrow, ImGuiKey_GamepadDpadLeft)) {
+        direction = -1;
+      } else if (steps &&
+                 Pressed(ImGuiKey_RightArrow, ImGuiKey_GamepadDpadRight)) {
+        direction = 1;
+      }
+      if (pressed && IsTyped(setting.kind)) {
+        editing_ = static_cast<int>(index);
+        edit_text_ = value;
+        edit_started_ = false;
+      } else if (pressed) {
+        direction = 1;
+      }
+      if (direction != 0) {
+        const std::string next = settings::StepValue(setting, value, direction);
+        if (next != value && settings::SetValue(setting, next) && on_setting_) {
+          on_setting_(setting);
+        }
+      }
+    }
+    ++row;
+  }
+  // A mouse click after a page change can leave nothing to focus.
+  refocus_ = false;
+  ImGui::EndChild();
+
+  ImGui::Separator();
+  ImGui::PushFont(text_font_, kHintSize);
+  std::string note = notice_;
+  if (note.empty() && focused) {
+    const char* when =
+        focused->live ? "Applies now." : "Applies from the next game.";
+    note = focused->hint.empty() ? when : focused->hint + " " + when;
+  }
+  ImGui::PushTextWrapPos(0.0f);
+  ImGui::TextColored(kGrey, "%s", note.empty() ? " " : note.c_str());
+  ImGui::PopTextWrapPos();
+  ImGui::PopFont();
+
+  if (CancelPressed()) {
+    ShowPage(Page::kMain);
+  }
+}
+
+void GameMenu::DrawSaves() {
+  DrawHeader("Manage saves");
+  ImGui::Separator();
+
+  const float width = ImGui::GetContentRegionAvail().x;
+  const float row_height = ImGui::GetTextLineHeight() * 1.6f;
+  const float list_height =
+      std::min(ImGui::GetIO().DisplaySize.y * 0.55f, row_height * kVisibleRows);
+  if (!saves_.empty()) {
+    ImGui::BeginChild("##save-rows", ImVec2(0.0f, list_height),
+                      ImGuiChildFlags_NavFlattened);
+    for (size_t index = 0; index < saves_.size(); ++index) {
+      const GameMenuSave& save = saves_[index];
+      if (refocus_) {
+        ImGui::SetKeyboardFocusHere();
+        ImGui::SetNavCursorVisibleAfterMove();
+        refocus_ = false;
+      }
+      std::string value = save.detail;
+      if (confirm_save_ == static_cast<int>(index)) {
+        value = "Press A again to delete";
+      }
+      const std::string id = fmt::format("##save-{}", index);
+      if (Row(id.c_str(), save.title, value, width, row_height, true, false)) {
+        if (confirm_save_ != static_cast<int>(index)) {
+          confirm_save_ = static_cast<int>(index);
+        } else {
+          const std::string name = save.title;
+          if (save.erase && save.erase()) {
+            notice_ = fmt::format("Deleted \"{}\".", name);
+            saves_.erase(saves_.begin() + index);
+          } else {
+            notice_ = fmt::format(
+                "\"{}\" couldn't be deleted. The game may have it open.", name);
+          }
+          confirm_save_ = -1;
+          refocus_ = true;
+          break;
+        }
+      }
+    }
+    ImGui::EndChild();
+  }
+  refocus_ = false;
+
+  ImGui::PushFont(text_font_, kHintSize);
+  ImGui::PushTextWrapPos(0.0f);
+  if (saves_.empty()) {
+    ImGui::TextColored(kGrey, "%s", "This game has no saves.");
+  }
+  ImGui::TextColored(kGrey, "%s",
+                     notice_.empty()
+                         ? "The game's saved games, for every profile. A save "
+                           "the game has open can't be deleted; it stays "
+                           "listed."
+                         : notice_.c_str());
+  ImGui::PopTextWrapPos();
+  ImGui::PopFont();
+
+  if (CancelPressed()) {
+    ShowPage(Page::kMain);
+  }
+}
+
+}  // namespace app
+}  // namespace xe
