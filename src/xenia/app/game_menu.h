@@ -123,7 +123,6 @@ class GameMenu : public ui::ImGuiDialog {
 
   Page page_ = Page::kMain;
   bool refocus_ = true;
-  std::unique_ptr<ui::ImmediateTexture> art_;
   bool focus_settings_ = false;
   int settings_page_ = -1;
   int settings_row_ = 0;
