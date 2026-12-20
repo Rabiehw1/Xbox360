@@ -6,7 +6,7 @@ On Windows, launch the title with Vulkan and networking off. Open the game menu 
 
 Waternoose keeps one local file under `<storage root>/states/<title ID>/` per executable hash, player-one profile and Vulkan render layout. The layout includes both resolution scales and the EDRAM tile count. Changing them can make a different slot appear. A new save replaces only the matching slot. Never share a checkpoint. It contains guest memory, including game and profile data. The integrity check detects accidental file damage and does not authenticate untrusted files.
 
-This feature targets offline games. The dashboard and active network transport are excluded. The capture can decline unsupported thread continuations, live network connections, host audio clients or busy devices. If saving fails, keep the running session, wait for gameplay to settle and check the log. A failed write leaves the prior slot in place. Normal in-game saves and other files on disk do not rewind. A state from an incompatible format or a different build of a game may be unusable.
+This feature targets offline games. The dashboard, active network transport, unscaled host clock mode and alternate guest page tables are excluded. Keep the same XMA decoder selected. The audio decoder can have a short transient as it rebuilds stream history. The capture can decline unsupported thread continuations, live network connections, host audio clients or busy devices. If saving fails, keep the running session, wait for gameplay to settle and check the log. A failed write leaves the prior slot in place. Normal in-game saves and other files on disk do not rewind. A state from an incompatible format or a different build of a game may be unusable.
 
 ## Implementation
 
@@ -24,6 +24,7 @@ For a release test, use a disposable storage root and an offline game. Check the
 1. Start 50 Cent: Blood on the Sand. In the street, fire once to go from eight to seven rounds. Save using the menu and wait for confirmation.
 2. Move away and fire twice. Check five rounds. Load through the menu and confirm the saved position, seven rounds, animation, movement, firing and audio delivery.
 3. Exit Waternoose completely. Launch the same game from the same storage root. Load the slot and repeat the gameplay checks.
-4. Repeat at 2× on both axes. Switch back to 1× and check slot isolation.
+4. Save a new checkpoint from that restored session. Spend two more rounds and reload the new checkpoint twice. Long-lived threads parked in their original waits must still be capturable. Repeat at 2× on both axes. Switch back to 1× and check slot isolation.
 5. Test a damaged copy in the disposable profile. A failed integrity check must leave gameplay responsive. Verify a failed write leaves the previous checkpoint usable.
 6. Confirm normal launch, menu pause and resume, ordinary in-game saves and exit still work. Inspect the log for new errors. Run the same checks with a signed-in local profile when changing profile or storage logic.
+7. Start Quantum of Solace with a local profile already signed in and networking disabled. The title must be able to construct a storage path offline without entering a restart loop. In the first mission, capture, move, reload, and observe input, AI, audio decoder errors and continued playback. Exit and load again with the same profile.

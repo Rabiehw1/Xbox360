@@ -21,6 +21,17 @@ int main(int argc, char** argv) {
   Check(argc == 3);
   const xe::state::Identity identity{1, 2, 3, 4};
   PPCContext ctx{};
+  for (int restore = 0; restore < 2; ++restore) {
+    xe::cpu::ppc::GuestEntryScope wait(&ctx);
+    Check(ctx.guest_entry_depth == 1);
+    {
+      xe::cpu::ppc::GuestEntryScope callback(&ctx);
+      Check(ctx.guest_entry_depth == 2);
+    }
+    Check(ctx.guest_entry_depth == 1);
+  }
+  Check(ctx.guest_entry_depth == 0);
+  std::puts("PASS: restored wait entry depth and nested callback exclusion");
   uint8_t memory[8]{};
   ctx.thread_id = 47;
   ctx.virtual_membase = memory;
