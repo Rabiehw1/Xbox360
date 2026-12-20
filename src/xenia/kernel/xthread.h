@@ -522,7 +522,10 @@ class XThread : public XObject, public cpu::Thread {
   uint32_t start_address();
 
   X_STATUS Resume(uint32_t* out_suspend_count = nullptr);
-  X_STATUS Suspend(uint32_t* out_suspend_count = nullptr);
+  // A global menu pause requests every suspend without waiting on an
+  // individual thread that may depend on another already suspended one.
+  X_STATUS Suspend(uint32_t* out_suspend_count = nullptr,
+                   bool wait_for_suspend = true);
   X_STATUS Delay(uint32_t processor_mode, uint32_t alertable,
                  uint64_t interval, uint32_t resume_pc = 0,
                  const SingleWaitSnapshot* restored = nullptr);

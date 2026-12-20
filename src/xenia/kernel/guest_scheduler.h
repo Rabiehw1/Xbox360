@@ -82,7 +82,7 @@ class GuestScheduler {
   // one stops at dispatch and a masked one once it unmasks. Returns once an
   // unmasked target has stopped so whatever it ran meanwhile comes before the
   // suspend.
-  void SuspendThread(XThread* thread);
+  void SuspendThread(XThread* thread, bool wait_for_suspend = true);
 
   // Returns |thread| to its CPU's ready queue once its guest suspend count has
   // dropped to zero. No-op for a thread suspended while running or queued,
