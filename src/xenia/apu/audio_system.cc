@@ -106,6 +106,7 @@ bool AudioSystem::CaptureAudio(AudioImage& image) {
       std::chrono::duration_cast<std::chrono::microseconds>(
           std::chrono::steady_clock::now().time_since_epoch()).count());
   AudioImage staged{};
+  if (!xma_decoder_ || !xma_decoder_->CaptureImage(staged.xma)) return false;
   for (size_t i = 0; i < kMaximumClientCount; ++i) {
     const auto& client = clients_[i];
     if (!client.in_use) continue;
@@ -117,7 +118,7 @@ bool AudioSystem::CaptureAudio(AudioImage& image) {
   for (size_t i = 0; i < kVoiceCategoryCount; ++i) {
     staged.volumes[i] = voice_category_volumes_[i];
   }
-  image = staged;
+  image = std::move(staged);
   return true;
 }
 
@@ -303,6 +304,10 @@ X_STATUS AudioSystem::RegisterHostClient(HostClient* client,
 }
 
 bool AudioSystem::RestoreAudioAtBoot(const AudioImage& image) {
+  if (!xma_decoder_ || !xma_decoder_->RestoreImage(image.xma)) {
+    XELOGW("State: incompatible XMA decoder or context allocation");
+    return false;
+  }
   {
     std::lock_guard guard(clients_mutex_);
     for (auto& client : clients_) if (client.in_use) return false;

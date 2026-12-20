@@ -25,6 +25,16 @@ namespace xe {
 namespace apu {
 
 class XmaContextFake : public XmaContext {
+  uint32_t DecoderId() const override { return 4; }
+  void CaptureFrame(XmaFrameImage& frame) const override {
+    frame.fields[0] = current_frame_remaining_subframes_;
+  }
+  bool RestoreFrame(const XmaFrameImage& frame) override {
+    if (frame.fields[0] > 8) return false;
+    current_frame_remaining_subframes_ = uint8_t(frame.fields[0]);
+    return true;
+  }
+
  public:
   static constexpr uint32_t kBitsPerPacketHeader = 32;
   static constexpr uint32_t kMaxFrameSizeinBits = 0x4000 - kBitsPerPacketHeader;

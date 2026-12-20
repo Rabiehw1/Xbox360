@@ -31,6 +31,15 @@ namespace xe {
 namespace apu {
 
 class XmaContextOld : public XmaContext {
+  friend struct XmaFrameImage;
+  uint32_t DecoderId() const override { return 2; }
+  void CaptureFrame(XmaFrameImage& frame) const override {
+    frame.SaveLegacy(*this);
+  }
+  bool RestoreFrame(const XmaFrameImage& frame) override {
+    return frame.RestoreLegacy(*this);
+  }
+
  public:
   explicit XmaContextOld();
   ~XmaContextOld();

@@ -13,6 +13,7 @@
 #include <atomic>
 #include <mutex>
 
+#include "xenia/apu/xma_image.h"
 #include "xenia/base/mutex.h"
 #include "xenia/base/threading.h"
 #include "xenia/cpu/processor.h"
@@ -66,6 +67,7 @@ class AudioSystem {
     uint64_t remaining_us;
   };
   struct AudioImage {
+    XmaImage xma;
     ClientImage slots[8];
     float volumes[kVoiceCategoryCount];
   };

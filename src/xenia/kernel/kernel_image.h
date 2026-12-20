@@ -20,6 +20,7 @@ struct ObjectImage {
   std::vector<Alias> handles;
   std::vector<uint32_t> waiters;
   std::vector<uint32_t> payload;
+  std::string search_pattern{};
 };
 
 struct KernelImage {
@@ -70,7 +71,7 @@ bool TransferKernel(Stream& stream, Image& image) {
   for (auto& obj : image.objects) {
     if (!word(obj.type) || obj.type > 14 || !word(obj.body) ||
         !word(obj.body_type) || !word(obj.flags) || obj.flags > 3 ||
-        !text(obj.name) || !text(obj.path) ||
+        !text(obj.name) || !text(obj.path) || !text(obj.search_pattern) ||
         !length(obj.handles, 65536, 8)) return false;
     for (auto& h : obj.handles) {
       if (!word(h.value) || !word(h.references) ||

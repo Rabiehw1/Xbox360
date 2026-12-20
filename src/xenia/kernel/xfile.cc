@@ -78,6 +78,7 @@ X_STATUS XFile::QueryDirectoryInternal(X_FILE_DIRECTORY_INFORMATION* out_info,
     // Only queries in the current directory are supported for now.
     assert_true(utf8::find_any_of(file_name, "\\") == std::string_view::npos);
 
+    find_pattern_ = file_name;
     find_engine_.SetRule(file_name);
 
     // Always restart the search?

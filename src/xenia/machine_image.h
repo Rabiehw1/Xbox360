@@ -54,7 +54,9 @@ struct MachineImage {
         stream.write(reinterpret_cast<const char*>(items.data()), bytes);
       return bool(stream);
     };
-    if (!transfer(ticks) || !transfer(system_time)) return false;
+    if (!transfer(ticks) || !transfer(system_time) ||
+        !transfer(audio.xma.decoder) || !transfer(audio.xma.registers) ||
+        !array(audio.xma.frames, 320)) return false;
     for (auto& s : audio.slots) {
       if (!transfer(s.occupied) || s.occupied > 1 || !transfer(s.callback) ||
           !transfer(s.argument) || !transfer(s.wrapped) || !transfer(s.changed) ||
@@ -86,7 +88,7 @@ inline Identity CurrentIdentity(Emulator& machine) {
   auto* cp = gpu ? gpu->command_processor() : nullptr;
   const auto layout = cp ? cp->CheckpointLayout() : 0u;
   return {machine.title_id(), module ? module->hash().value_or(0) : 0,
-          profile ? profile->xuid() : 0, (uint64_t(layout) << 32) | 3u};
+          profile ? profile->xuid() : 0, (uint64_t(layout) << 32) | 4u};
 }
 
 // Called on the command processor worker at a primary buffer boundary.

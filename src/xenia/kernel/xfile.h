@@ -276,6 +276,7 @@ class XFile : public XObject {
   // is offloaded does not stall the calling fiber's dispatch thread.
   std::atomic<uint64_t> position_ = 0;
 
+  std::string find_pattern_;
   xe::filesystem::WildcardEngine find_engine_;
   size_t find_index_ = 0;
 
