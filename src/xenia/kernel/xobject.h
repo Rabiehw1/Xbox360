@@ -33,6 +33,7 @@ constexpr fourcc_t kXObjSignature = make_fourcc('X', 'E', 'N', '\0');
 
 class KernelState;
 class XThread;
+struct SingleWaitSnapshot;
 
 template <typename T>
 class object_ref;
@@ -240,7 +241,8 @@ class XObject {
   // wait, for a signaler that writes into the waiter's stack.
   X_STATUS Wait(uint32_t wait_reason, uint32_t processor_mode,
                 uint32_t alertable, uint64_t* opt_timeout,
-                bool interruptible = true);
+                bool interruptible = true, uint32_t resume_pc = 0,
+                const SingleWaitSnapshot* restored = nullptr);
   static X_STATUS SignalAndWait(XObject* signal_object, XObject* wait_object,
                                 uint32_t wait_reason, uint32_t processor_mode,
                                 uint32_t alertable, uint64_t* opt_timeout);

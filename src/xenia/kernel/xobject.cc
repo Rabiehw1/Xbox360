@@ -16,6 +16,7 @@
 #include "xenia/base/logging.h"
 #include "xenia/cpu/ppc/ppc_context.h"
 #include "xenia/kernel/guest_scheduler.h"
+#include "xenia/kernel/thread_register_snapshot.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_private.h"
@@ -241,8 +242,7 @@ template <typename PollFn>
 X_STATUS CooperativeWait(GuestScheduler* scheduler, XThread* self,
                          X_KTHREAD* kthread, XObject* wait_object,
                          bool alertable, uint64_t deadline_ms, PollFn&& poll,
-                         bool interruptible = true) {
-  bool parked = false;
+                         bool interruptible = true, bool parked = false) {
   // A kernel APC or a suspend interrupts a wait below APC_LEVEL, alertable or
   // not. One that must not end, as its waker writes into this stack, runs no
   // guest code.
@@ -470,7 +470,8 @@ xe::threading::WaitHandle* XObject::GetWaitHandleForCurrentThread(size_t slot) {
 
 X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode,
                        uint32_t alertable, uint64_t* opt_timeout,
-                       bool interruptible) {
+                       bool interruptible, uint32_t resume_pc,
+                       const SingleWaitSnapshot* restored) {
   auto wait_handle = GetWaitHandleForCurrentThread(0);
   if (!wait_handle) {
     // Object doesn't support waiting.
@@ -487,18 +488,34 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode,
                                              Clock::ScaleGuestDurationMillis(
                                                  TimeoutTicksToMs(*opt_timeout))
                                        : 0;
+    if (restored) {
+      const uint64_t now = Clock::QueryHostUptimeMillis();
+      if (restored->object_address != guest_object() ||
+          restored->remaining_ms > UINT64_MAX - now) {
+        return X_STATUS_INVALID_PARAMETER;
+      }
+      // Already in host milliseconds at capture. Do not apply the title
+      // clock scale again, or count time while the emulator was closed.
+      deadline_ms = restored->timed ? now + restored->remaining_ms : 0;
+    }
     // A kernel APC leaves the wait, runs and the wait starts over.
     while (true) {
       // The APC may have taken ownership of what is waited on.
       wait_handle = GetWaitHandleForCurrentThread(0);
       X_KTHREAD* kthread =
           WaitEnter(self, wait_reason, processor_mode, alertable);
-      const uint32_t entry_pulse_epoch = cooperative_pulse_epoch();
+      const uint32_t entry_pulse_epoch =
+          cooperative_pulse_epoch() - (restored && restored->pulsed ? 1u : 0u);
       EnterCooperativeWait(self);  // FIFO fairness for semaphores
       if (self) {
         const uint32_t wait_handle_id = handle();
         self->set_cooperative_wait_shape(XThread::CooperativeWaitKind::kSingle,
                                          &wait_handle_id, 1);
+        auto& links = self->scheduler_links();
+        links.wait_resume_pc = resume_pc;
+        links.wait_entry_pulse = entry_pulse_epoch;
+        links.wait_reason = wait_reason;
+        links.wait_mode = processor_mode;
       }
       X_STATUS status = CooperativeWait(
           scheduler, self, kthread, this, alertable != 0, deadline_ms,
@@ -534,7 +551,9 @@ X_STATUS XObject::Wait(uint32_t wait_reason, uint32_t processor_mode,
                 return X_STATUS_ABANDONED_WAIT_0;
             }
           },
-          interruptible);
+          interruptible, restored != nullptr);
+      restored = nullptr;
+      if (self) self->scheduler_links().wait_resume_pc = 0;
       LeaveCooperativeWait(self);
       if (status != X_STATUS_KERNEL_APC) {
         if (interruptible) {

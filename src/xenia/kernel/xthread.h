@@ -753,6 +753,12 @@ class XThread : public XObject, public cpu::Thread {
     uint8_t wait_kind = 0;  // CooperativeWaitKind
     uint8_t wait_handle_count = 0;
     uint32_t wait_handles[8] = {};
+    // Direct guest wait exports only. An internal wait may still have
+    // side effects pending in its host caller, so it cannot return to LR.
+    uint32_t wait_resume_pc = 0;
+    uint32_t wait_entry_pulse = 0;
+    uint32_t wait_reason = 0;
+    uint32_t wait_mode = 0;
     // Objects of a multi-wait, for re-poll gating. Only read while the fiber is
     // parked, where the waiting frame keeps them alive - the same lifetime the
     // single-object cooperative_wait_object() already relies on. Zero when the

@@ -985,7 +985,7 @@ DECLARE_XBOXKRNL_EXPORT1(NtCancelTimer, kThreading, kImplemented);
 
 uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason,
                                  uint32_t processor_mode, uint32_t alertable,
-                                 uint64_t* timeout_ptr) {
+                                 uint64_t* timeout_ptr, uint32_t resume_pc) {
   xeProcessKernelApcs(nullptr);
   if (XObject::TryWaitUnwrappedEvent(kernel_state(), object_ptr)) {
     return X_STATUS_SUCCESS;
@@ -999,7 +999,7 @@ uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason,
   }
 
   X_STATUS result =
-      object->Wait(wait_reason, processor_mode, alertable, timeout_ptr);
+      object->Wait(wait_reason, processor_mode, alertable, timeout_ptr, true, resume_pc);
   if (alertable) {
     if (result == X_STATUS_USER_APC) {
       xeProcessUserApcs(nullptr);
@@ -1012,17 +1012,19 @@ dword_result_t KeWaitForSingleObject_entry(lpvoid_t object_ptr,
                                            dword_t wait_reason,
                                            dword_t processor_mode,
                                            dword_t alertable,
-                                           lpqword_t timeout_ptr) {
+                                           lpqword_t timeout_ptr,
+                                           const ppc_context_t& context) {
   SCOPE_profile_cpu_i("guestsync", "KeWaitForSingleObject");
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   return xeKeWaitForSingleObject(object_ptr, wait_reason, processor_mode,
-                                 alertable, timeout_ptr ? &timeout : nullptr);
+                                 alertable, timeout_ptr ? &timeout : nullptr,
+                                 uint32_t(context->lr));
 }
 DECLARE_XBOXKRNL_EXPORT3(KeWaitForSingleObject, kThreading, kImplemented,
                          kBlocking, kHighFrequency);
 
 uint32_t NtWaitForSingleObjectEx(uint32_t object_handle, uint32_t wait_mode,
-                                 uint32_t alertable, uint64_t* timeout_ptr) {
+                                 uint32_t alertable, uint64_t* timeout_ptr, uint32_t resume_pc) {
   xeProcessKernelApcs(nullptr);
   X_STATUS result = X_STATUS_SUCCESS;
 
@@ -1031,7 +1033,7 @@ uint32_t NtWaitForSingleObjectEx(uint32_t object_handle, uint32_t wait_mode,
   if (object) {
     uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
     result =
-        object->Wait(3, wait_mode, alertable, timeout_ptr ? &timeout : nullptr);
+        object->Wait(3, wait_mode, alertable, timeout_ptr ? &timeout : nullptr, true, resume_pc);
     if (alertable) {
       if (result == X_STATUS_USER_APC) {
         xeProcessUserApcs(nullptr);
@@ -1047,11 +1049,13 @@ uint32_t NtWaitForSingleObjectEx(uint32_t object_handle, uint32_t wait_mode,
 dword_result_t NtWaitForSingleObjectEx_entry(dword_t object_handle,
                                              dword_t wait_mode,
                                              dword_t alertable,
-                                             lpqword_t timeout_ptr) {
+                                             lpqword_t timeout_ptr,
+                                           const ppc_context_t& context) {
   SCOPE_profile_cpu_i("guestsync", "NtWaitForSingleObjectEx");
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   return NtWaitForSingleObjectEx(object_handle, wait_mode, alertable,
-                                 timeout_ptr ? &timeout : nullptr);
+                                 timeout_ptr ? &timeout : nullptr,
+                                 uint32_t(context->lr));
 }
 DECLARE_XBOXKRNL_EXPORT3(NtWaitForSingleObjectEx, kThreading, kImplemented,
                          kBlocking, kHighFrequency);
