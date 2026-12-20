@@ -500,11 +500,16 @@ class Logger {
 #if !XE_PLATFORM_ANDROID
 // Opens the log for appending, so the xenia processes of one session can write
 // to it at the same time without overwriting each other. A new session
-// truncates it first.
+// keeps the last session for diagnostics.
 FILE* OpenLogFile(const std::filesystem::path& path, bool truncate) {
   if (truncate) {
-    if (FILE* file = xe::filesystem::OpenFile(path, "wb")) {
-      fclose(file);
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(path, ec) &&
+        std::filesystem::file_size(path, ec) > 0 && !ec) {
+      auto previous = path;
+      previous += ".previous";
+      // On sharing violations keep appending rather than wiping a live log.
+      std::filesystem::rename(path, previous, ec);
     }
   }
 #if XE_PLATFORM_WIN32

@@ -149,6 +149,7 @@ bool DiscImageDevice::ReadEntry(ParseState* state,
     }
   } else {
     // File.
+    entry->sector_ = static_cast<uint32_t>(sector);
     entry->data_offset_ = state->game_offset + (sector * kGdfxSectorSize);
     entry->data_size_ = length;
   }

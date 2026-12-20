@@ -690,6 +690,7 @@ X_STATUS Emulator::LaunchPath(const std::filesystem::path& path,
   if (!path.empty()) {
     last_launch_path_ = path;
     last_launch_package_ = package_path;
+    last_launch_module_ = cvars::launch_module;
   }
   if (!KeepsXboxGame(path)) {
     EjectXboxGame();
@@ -1681,12 +1682,14 @@ bool OnCheckpointBoundary(Emulator& emulator, std::filesystem::path path,
   auto claimed = std::make_shared<std::atomic<bool>>(false);
   auto result = std::make_shared<std::promise<bool>>();
   auto future = result->get_future();
-  cp->CallInThread([&emulator, cp, path = std::move(path), claimed, result, load] {
+  const auto id = state::CurrentIdentity(emulator);
+  auto data = std::make_shared<state::CaptureBuffer>();
+  cp->CallInThread([&emulator, cp, path, claimed, result, load, data, id] {
     if (claimed->exchange(true)) return;
     bool ok = false;
     try {
       ok = load ? state::RestoreBeforeDispatch(emulator, *cp, path)
-                : state::CaptureToFile(emulator, *cp, path);
+                : state::CaptureToBuffer(emulator, *cp, *data, id);
     } catch (const std::exception& e) {
       XELOGE("State: checkpoint failed: {}", e.what());
     }
@@ -1697,7 +1700,11 @@ bool OnCheckpointBoundary(Emulator& emulator, std::filesystem::path path,
     XELOGW("State: no GPU boundary available");
     return false;
   }
-  return future.get();
+  if (!future.get()) return false;
+  // Disk writes and integrity checks run on the asynchronous request thread.
+  return load || state::Replace(path, id, [&](std::ostream& out) {
+    return data->Write(out);
+  });
 }
 }  // namespace
 #endif
@@ -1751,7 +1758,8 @@ bool Emulator::RequestCheckpoint(bool load, std::function<void(bool)> completion
               checkpoint_to_restore_ = slot;
               const auto path = xe::path_to_utf8(last_launch_path_);
               const auto package = last_launch_package_;
-              RelaunchTitle(path, {}, 0, {}, true, package);
+              const auto module = last_launch_module_;
+              RelaunchTitle(path, module, 0, {}, true, package);
               ok = checkpoint_restored_;
             } else {
               XELOGW("State: rejected invalid checkpoint before relaunch");

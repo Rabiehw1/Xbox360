@@ -765,6 +765,9 @@ class XThread : public XObject, public cpu::Thread {
     // Direct guest wait exports only. An internal wait may still have
     // side effects pending in its host caller, so it cannot return to LR.
     uint32_t wait_resume_pc = 0;
+    // Borrowed only while the fiber is parked inside WaitMultiple.
+    XObject** multi_objects = nullptr;
+    const uint32_t* multi_epochs = nullptr;
     // Remains true after the scheduler readies a waiter, until the fiber
     // actually runs again and can finish its pending wait.
     bool parked_in_wait = false;
@@ -852,6 +855,7 @@ class XThread : public XObject, public cpu::Thread {
   uint32_t restored_pc_ = 0;
   std::optional<SingleWaitSnapshot> restored_wait_;
   object_ref<XObject> restored_target_;
+  std::vector<object_ref<XObject>> restored_targets_;
   std::jmp_buf reentry_jmp_buf_;
   uint32_t reentry_address_ = 0;
 #endif

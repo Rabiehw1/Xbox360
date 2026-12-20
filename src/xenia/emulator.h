@@ -692,6 +692,7 @@ class Emulator {
   std::filesystem::path command_line_;
   std::filesystem::path last_launch_path_;  // persists across relaunch
   std::string last_launch_package_;
+  std::string last_launch_module_;
   // The original Xbox game XeFu runs, its .xbe file, disc image or package,
   // shown to XeFu as the disc. Persists across launches from xefu_path.
   std::filesystem::path xbox_disc_path_;

@@ -370,10 +370,16 @@ bool GuestScheduler::CaptureGuestRegisters(
         const bool delay =
             links.wait_kind == uint8_t(XThread::CooperativeWaitKind::kDelay) &&
             !links.wait_handle_count && links.wait_deadline_ms;
+        const bool all = links.wait_kind ==
+            uint8_t(XThread::CooperativeWaitKind::kMultiAll);
+        const bool multi = (all || links.wait_kind ==
+            uint8_t(XThread::CooperativeWaitKind::kMultiAny)) &&
+            links.multi_objects && links.multi_epochs &&
+            links.wait_handle_count && links.wait_handle_count <= 64;
         if (!links.parked_in_wait || links.suspend_unwait ||
             links.suspend_poll_first || !links.wait_resume_pc ||
             !links.wait_interruptible ||
-            (!delay && (!links.object_wait || !target ||
+            (!delay && !multi && (!links.object_wait || !target ||
                         links.wait_handle_count != 1 ||
                         links.wait_kind != uint8_t(XThread::CooperativeWaitKind::kSingle)))) {
           XELOGD("CPU snapshot: waiting thread {:08X}, wait kind {}, handles {}, interruptible {}, direct {}",
@@ -386,12 +392,24 @@ bool GuestScheduler::CaptureGuestRegisters(
         pc = links.wait_resume_pc;
         uint64_t deadline = links.wait_deadline_ms;
         pending = SingleWaitSnapshot{
-            delay ? 0u : links.wait_handles[0], delay ? 0u : target->guest_object(),
+            delay || multi ? 0u : links.wait_handles[0],
+            delay || multi ? 0u : target->guest_object(),
             delay ? 0u : links.wait_reason,
             links.wait_mode, deadline > now ? deadline - now : 0,
             deadline != 0, links.wait_alertable,
-            !delay && links.wait_entry_pulse != target->cooperative_pulse_epoch(),
+            !delay && !multi &&
+                links.wait_entry_pulse != target->cooperative_pulse_epoch(),
             delay};
+        if (multi) {
+          pending->all = all;
+          for (uint32_t i = 0; i < links.wait_handle_count; ++i) {
+            auto* object = links.multi_objects[i];
+            if (!object || object->handles().empty()) return false;
+            pending->targets.push_back({object->handle(), object->guest_object(),
+                uint32_t(!all && links.multi_epochs[i] !=
+                                    object->cooperative_pulse_epoch())});
+          }
+        }
         ++waits;
       }
       if (!pc || (pc & 3) || pc == 0xBCBCBCBC) {
@@ -2319,7 +2337,8 @@ void GuestScheduler::WatchdogLoop() {
     // Only meaningful once something has been dispatched, so a title still
     // loading is not reported.
     uint32_t frame = xe::logging::GetFrameNumber();
-    if (frame != last_frame_number_ || !dispatched_any_.load()) {
+    if (dispatch_barrier_.requested() || frame != last_frame_number_ ||
+        !dispatched_any_.load()) {
       last_frame_number_ = frame;
       no_progress_ticks_ = 0;
       no_progress_reported_ = false;

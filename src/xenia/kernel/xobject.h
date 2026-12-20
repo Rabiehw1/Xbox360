@@ -252,7 +252,8 @@ class XObject {
   static X_STATUS WaitMultiple(uint32_t count, XObject** objects,
                                uint32_t wait_type, uint32_t wait_reason,
                                uint32_t processor_mode, uint32_t alertable,
-                               uint64_t* opt_timeout);
+                               uint64_t* opt_timeout, uint32_t resume_pc = 0,
+                               const SingleWaitSnapshot* restored = nullptr);
 
   static object_ref<XObject> GetNativeObject(
       KernelState* kernel_state, void* native_ptr,

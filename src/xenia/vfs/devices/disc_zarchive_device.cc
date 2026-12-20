@@ -51,6 +51,7 @@ bool DiscZarchiveDevice::Initialize() {
   root_entry->absolute_path_ = root_path;
   root_entry_ = std::unique_ptr<Entry>(root_entry);
 
+  next_sector_ = 1;
   bool result = ReadAllEntries("", root_entry, nullptr);
   XELOGI(
       "DiscZarchiveDevice::Initialize: ReadAllEntries returned {}, "
@@ -137,6 +138,12 @@ bool DiscZarchiveDevice::ReadAllEntries(const std::string& path,
         entry->attributes_ = kFileAttributeReadOnly;
         entry->allocation_size_ =
             xe::round_up(entry->size_, bytes_per_sector());
+        // Extracted archives have no original LBAs. Assign contiguous
+        // non-overlapping extents in directory order on the virtual device.
+        if (next_sector_ > UINT32_MAX) return false;
+        entry->sector_ = static_cast<uint32_t>(next_sector_);
+        next_sector_ += entry->allocation_size_ ?
+            entry->allocation_size_ / bytes_per_sector() : 1;
         node->children_.push_back(std::unique_ptr<Entry>(entry));
       }
     }

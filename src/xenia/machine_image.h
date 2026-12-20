@@ -93,11 +93,37 @@ inline Identity CurrentIdentity(Emulator& machine) {
 
 // Called on the command processor worker at a primary buffer boundary.
 // Resume the machine before checksumming the file or committing the slot.
-inline bool CaptureToFile(Emulator& machine, gpu::CommandProcessor& cp,
-                          const std::filesystem::path& path) {
-  auto* kernel_state = machine.kernel_state();
-  auto id = CurrentIdentity(machine);
-  return Replace(path, id, [&](std::ostream& file) {
+class CaptureBuffer : public std::streambuf {
+ public:
+  bool Write(std::ostream& out) const {
+    for (size_t i = 0; i < blocks_.size(); ++i) {
+      const auto count = i + 1 == blocks_.size() ? pptr() - pbase() : kBlock;
+      if (!out.write(blocks_[i].get(), count)) return false;
+    }
+    return !blocks_.empty();
+  }
+
+ protected:
+  int_type overflow(int_type ch) override {
+    if (traits_type::eq_int_type(ch, traits_type::eof()))
+      return traits_type::not_eof(ch);
+    blocks_.emplace_back(std::make_unique_for_overwrite<char[]>(kBlock));
+    auto* data = blocks_.back().get();
+    setp(data, data + kBlock);
+    *pptr() = traits_type::to_char_type(ch);
+    pbump(1);
+    return ch;
+  }
+
+ private:
+  static constexpr std::ptrdiff_t kBlock = 1024 * 1024;
+  std::vector<std::unique_ptr<char[]>> blocks_;
+};
+
+inline bool CaptureToBuffer(Emulator& machine, gpu::CommandProcessor& cp,
+                            CaptureBuffer& buffer, const Identity& id) {
+    auto* kernel_state = machine.kernel_state();
+    std::ostream file(&buffer);
     auto image = std::make_unique<MachineImage>();
     bool attempted = false;
     auto capture = [&](const std::vector<kernel::ThreadRegisterSnapshot>& threads) {
@@ -130,7 +156,6 @@ inline bool CaptureToFile(Emulator& machine, gpu::CommandProcessor& cp,
       if (!attempted) std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
     return false;
-  });
 }
 // Called only after loading the same executable in a fresh instance and
 // before resuming the launch thread. A failure after memory installation must

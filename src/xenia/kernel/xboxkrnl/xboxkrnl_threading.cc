@@ -1066,7 +1066,8 @@ DECLARE_XBOXKRNL_EXPORT3(NtWaitForSingleObjectEx, kThreading, kImplemented,
 dword_result_t KeWaitForMultipleObjects_entry(
     dword_t count, lpdword_t objects_ptr, dword_t wait_type,
     dword_t wait_reason, dword_t processor_mode, dword_t alertable,
-    lpqword_t timeout_ptr, pointer_t<X_KWAIT_BLOCK> wait_block_array_ptr) {
+    lpqword_t timeout_ptr, pointer_t<X_KWAIT_BLOCK> wait_block_array_ptr,
+    const ppc_context_t& context) {
   SCOPE_profile_cpu_i("guestsync", "KeWaitForMultipleObjects");
   assert_true(wait_type <= X_KWAIT_REASON::WaitAny);
   xeProcessKernelApcs(nullptr);
@@ -1091,7 +1092,8 @@ dword_result_t KeWaitForMultipleObjects_entry(
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   X_STATUS result = XObject::WaitMultiple(
       uint32_t(count), reinterpret_cast<XObject**>(&objects[0]), wait_type,
-      wait_reason, processor_mode, alertable, timeout_ptr ? &timeout : nullptr);
+      wait_reason, processor_mode, alertable, timeout_ptr ? &timeout : nullptr,
+      uint32_t(context->lr));
   if (alertable) {
     if (result == X_STATUS_USER_APC) {
       xeProcessUserApcs(nullptr);
@@ -1105,7 +1107,8 @@ DECLARE_XBOXKRNL_EXPORT3(KeWaitForMultipleObjects, kThreading, kImplemented,
 uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, xe::be<uint32_t>* handles,
                                       uint32_t wait_type, uint32_t wait_mode,
                                       uint32_t alertable,
-                                      uint64_t* timeout_ptr) {
+                                      uint64_t* timeout_ptr,
+                                      uint32_t resume_pc) {
   assert_true(wait_type <= X_KWAIT_REASON::WaitAny);
   xeProcessKernelApcs(nullptr);
 
@@ -1149,7 +1152,7 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, xe::be<uint32_t>* handles,
 
   auto result =
       XObject::WaitMultiple(count, reinterpret_cast<XObject**>(&objects[0]),
-                            wait_type, 6, wait_mode, alertable, timeout_ptr);
+                            wait_type, 6, wait_mode, alertable, timeout_ptr, resume_pc);
   if (alertable) {
     if (result == X_STATUS_USER_APC) {
       xeProcessUserApcs(nullptr);
@@ -1160,7 +1163,7 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, xe::be<uint32_t>* handles,
 
 dword_result_t NtWaitForMultipleObjectsEx_entry(
     dword_t count, lpdword_t handles, dword_t wait_type, dword_t wait_mode,
-    dword_t alertable, lpqword_t timeout_ptr) {
+    dword_t alertable, lpqword_t timeout_ptr, const ppc_context_t& context) {
   SCOPE_profile_cpu_i("guestsync", "NtWaitForMultipleObjectsEx");
   uint64_t timeout = timeout_ptr ? static_cast<uint64_t>(*timeout_ptr) : 0u;
   if (!count || count > 64 ||
@@ -1169,7 +1172,8 @@ dword_result_t NtWaitForMultipleObjectsEx_entry(
   }
   return xeNtWaitForMultipleObjectsEx(count, handles, wait_type, wait_mode,
                                       alertable,
-                                      timeout_ptr ? &timeout : nullptr);
+                                      timeout_ptr ? &timeout : nullptr,
+                                      uint32_t(context->lr));
 }
 DECLARE_XBOXKRNL_EXPORT3(NtWaitForMultipleObjectsEx, kThreading, kImplemented,
                          kBlocking, kHighFrequency);
