@@ -2110,7 +2110,9 @@ void EmulatorWindow::PauseGuest() {
     if (thread->is_host_thread()) {
       continue;
     }
-    if (XSUCCEEDED(thread->Suspend())) {
+    // Submit every request before yielding the UI. A synchronous wait can
+    // deadlock here if a higher-priority fiber is waiting on a paused peer.
+    if (XSUCCEEDED(thread->Suspend(nullptr, /*wait_for_suspend=*/false))) {
       paused_threads_.push_back(std::move(thread));
     }
   }

@@ -629,7 +629,7 @@ void GuestScheduler::ResumeThread(XThread* thread) {
   MarkReady(thread);
 }
 
-void GuestScheduler::SuspendThread(XThread* thread) {
+void GuestScheduler::SuspendThread(XThread* thread, bool wait_for_suspend) {
   assert_not_null(thread);
   if (!started_.load() || stopped_.load()) {
     return;
@@ -655,7 +655,7 @@ void GuestScheduler::SuspendThread(XThread* thread) {
     // Anything else stops at its next dispatch, before it runs.
   }
   WakeCpu(wake_cpu);
-  if (!wait) {
+  if (!wait_for_suspend || !wait) {
     return;
   }
   XThread* self = XThread::GetCurrentFiberThread();

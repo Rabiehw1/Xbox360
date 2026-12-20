@@ -1242,7 +1242,7 @@ X_STATUS XThread::Resume(uint32_t* out_suspend_count) {
   return X_STATUS_SUCCESS;
 }
 
-X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
+X_STATUS XThread::Suspend(uint32_t* out_suspend_count, bool wait_for_suspend) {
   if (!fiber_) {
     // A host-routine thread only stops itself, such as on a crash, and nothing
     // resumes it.
@@ -1270,7 +1270,7 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
   if (this == XThread::GetCurrentFiberThread()) {
     DeliverPendingSuspend();
   } else if (previous == 0) {
-    kernel_state()->guest_scheduler()->SuspendThread(this);
+    kernel_state()->guest_scheduler()->SuspendThread(this, wait_for_suspend);
   }
   return X_STATUS_SUCCESS;
 }
