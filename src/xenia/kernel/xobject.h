@@ -41,6 +41,8 @@ class object_ref;
 // FIFO of cooperative fiber waiters, shared by the permit-gated types so a
 // parked waiter is not starved by a running acquirer that never parks.
 class CooperativeWaiterFifo {
+  friend class KernelImageCapture;
+
  public:
   void Add(XThread* thread);
   // Unregisters |thread|, returning true if a waiter remains to be woken.

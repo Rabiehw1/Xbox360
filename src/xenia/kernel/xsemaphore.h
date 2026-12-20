@@ -20,6 +20,8 @@ namespace xe {
 namespace kernel {
 
 class XSemaphore : public XObject {
+  friend class KernelImageCapture;
+
  public:
   static const XObject::Type kObjectType = XObject::Type::Semaphore;
 

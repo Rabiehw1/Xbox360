@@ -21,6 +21,7 @@
 
 namespace xe {
 namespace kernel {
+struct KernelImage;
 namespace util {
 
 class ObjectTable {
@@ -75,6 +76,7 @@ class ObjectTable {
   }
 
   std::vector<object_ref<XObject>> GetAllObjects();
+  bool CaptureImage(KernelImage& image);
   void PurgeAllObjects();  // Purges the object table of all guest objects
 
   // The objects of the bodies CreateNative made, since a body that isn't a

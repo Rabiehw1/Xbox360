@@ -55,6 +55,7 @@ XTimer::~XTimer() {
 
 void XTimer::Initialize(uint32_t timer_type) {
   assert_false(timer_);
+  timer_type_ = timer_type;
   switch (timer_type) {
     case 0:  // NotificationTimer
       timer_ = xe::threading::Timer::CreateManualResetTimer();
@@ -122,6 +123,7 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
 
   // The previous expiry must not be able to queue the APC while it is reused.
   timer_->Cancel();
+  expiry_ms_.store(0);
   RemoveApc();
   // KeSetTimer clears the signal state.
   signal_->Reset();
@@ -152,6 +154,8 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
   std::function<void()> callback = [this, signal, cb_thread, cb_apc, routine,
                                     routine_arg, dpc, native, periodic]() {
     SnapshotGate::Activity active;
+    if (periodic) expiry_ms_.fetch_add(period_);
+    else expiry_ms_.store(0);
     signal->Set();
     if (native) {
       // Signal the guest KTIMER. A one-shot expiry also leaves the timer
@@ -182,6 +186,12 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
     WakeCooperativeWaiters();
   };
 
+  period_ = period_ms;
+  routine_ = routine;
+  routine_arg_ = routine_arg;
+  dpc_ = dpc;
+  expiry_ms_.store(Clock::QueryHostUptimeMillis() + uint64_t(
+      std::chrono::ceil<std::chrono::milliseconds>(due_tp - now_wsc).count()));
   bool result;
   if (!period_ms) {
     result = timer_->SetOnceAt(due_tp, std::move(callback));
@@ -190,6 +200,7 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
         due_tp, std::chrono::milliseconds(period_ms), std::move(callback));
   }
 
+  if (!result) expiry_ms_.store(0);
   if (resume) {
     XThread::SetLastError(X_ERROR_NOT_SUPPORTED);
     return X_STATUS_TIMER_RESUME_IGNORED;
@@ -201,6 +212,7 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
 X_STATUS XTimer::Cancel() {
   std::lock_guard<std::mutex> lock(timer_lock_);
   bool result = timer_->Cancel();
+  expiry_ms_.store(0);
   RemoveApc();
   return result ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
 }

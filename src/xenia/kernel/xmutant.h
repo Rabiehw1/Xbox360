@@ -21,6 +21,8 @@ namespace kernel {
 class XThread;
 
 class XMutant : public XObject {
+  friend class KernelImageCapture;
+
  public:
   static const XObject::Type kObjectType = XObject::Type::Mutant;
 

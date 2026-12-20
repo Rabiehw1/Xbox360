@@ -25,6 +25,8 @@ struct X_KEVENT {
 static_assert_size(X_KEVENT, 0x10);
 
 class XEvent : public XObject {
+  friend class KernelImageCapture;
+
  public:
   static const XObject::Type kObjectType = XObject::Type::Event;
 

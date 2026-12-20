@@ -10,6 +10,7 @@
 #ifndef XENIA_KERNEL_XTIMER_H_
 #define XENIA_KERNEL_XTIMER_H_
 
+#include <atomic>
 #include <mutex>
 
 #include "xenia/base/threading.h"
@@ -22,6 +23,8 @@ namespace kernel {
 class XThread;
 
 class XTimer : public XObject {
+  friend class KernelImageCapture;
+
  public:
   static const XObject::Type kObjectType = XObject::Type::Timer;
 
@@ -54,6 +57,14 @@ class XTimer : public XObject {
   std::mutex timer_lock_;
 
   // Reused across expiries like the KAPC a KTIMER embeds.
+  // Worker and SetTimer synchronize through Cancel. The callback advances
+  // only the expiry and holds a snapshot activity while it does so.
+  uint32_t timer_type_ = 0;
+  uint32_t period_ = 0;
+  uint32_t routine_ = 0;
+  uint32_t routine_arg_ = 0;
+  uint32_t dpc_ = 0;
+  std::atomic<uint64_t> expiry_ms_{0};
   uint32_t apc_ptr_ = 0;
   object_ref<XThread> apc_thread_;
 };
