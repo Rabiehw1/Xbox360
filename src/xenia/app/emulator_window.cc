@@ -13,6 +13,7 @@
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/game_compat_db.h"
 #include "xenia/app/game_menu_settings.h"
+#include "xenia/app/arcadia_tv.h"
 #include "xenia/app/game_title_db.h"
 #include "xenia/app/title_update_check.h"
 #include "xenia/ui/advanced_settings_dialog_wx.h"
@@ -1051,7 +1052,7 @@ void EmulatorWindow::OnEmulatorInitialized() {
   }
   // Skip when the game list is up — fullscreen is for the render surface.
   // Entering it activates the window.
-  if (cvars::fullscreen && MayTakeFocus() &&
+  if ((arcadia_tv::active() || cvars::fullscreen) && MayTakeFocus() &&
       (target_pending_launch_ || emulator_->is_title_open())) {
     SetFullscreen(true);
   }
@@ -4122,6 +4123,13 @@ void EmulatorWindow::StartFrameRateTimer() {
       if (presenter_painting_) {
         presenter_painting_->RefreshFrameRateOverlayFromUIThread();
       }
+      // Poll on the UI thread, even after the virtual controller disappears.
+      if (arcadia_tv::active() &&
+          arcadia_tv::take_pause(game_menu_ || (!opening::active && emulator_->is_title_open() &&
+                                 !emulator_->is_relaunching() && !emulator_->checkpoint_busy() &&
+                                 !HasOpenDialogs())) && !game_menu_) {
+        ToggleGameMenu();
+      }
       if (profile_prompt_pending_ && !opening::active && !HasOpenDialogs() &&
           emulator_->is_title_open() && !emulator_->is_relaunching()) {
         profile_prompt_pending_ = false;
@@ -4211,7 +4219,7 @@ void EmulatorWindow::PollGamepads() {
           // The open menu closes on Guide itself and blocks this read.
           const bool menu_buttons =
               buttons == X_INPUT_GAMEPAD_GUIDE || buttons == kBackStart;
-          if (!opening::active && cvars::guide_button && menu_buttons && !game_menu_open_ &&
+          if (!opening::active && (arcadia_tv::active() || cvars::guide_button) && menu_buttons && !game_menu_open_ &&
               emulator_->is_title_open()) {
             const auto now = std::chrono::steady_clock::now();
             if (buttons != previous_buttons[user_index]) {
@@ -4725,7 +4733,7 @@ xe::X_STATUS EmulatorWindow::RunTitle(const std::filesystem::path& path_to_file,
   }
   // Toggle before swap chain creation so it picks up the right size. Entering
   // fullscreen activates the window.
-  if (cvars::fullscreen && !window_->IsFullscreen() && MayTakeFocus()) {
+  if ((arcadia_tv::active() || cvars::fullscreen) && !window_->IsFullscreen() && MayTakeFocus()) {
     SetFullscreen(true);
   }
   {
