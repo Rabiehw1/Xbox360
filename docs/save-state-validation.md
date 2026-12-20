@@ -11,7 +11,7 @@ This feature targets offline games. The dashboard, active network transport, uns
 ## Implementation
 
 * The GPU worker starts a capture between primary command buffers. The six guest CPU dispatchers rendezvous, then the device gate excludes competing workers. Snapshots encode guest registers and resumable waits, kernel objects and aliases, timing, Vulkan and audio data, and sparse memory.
-* The file is staged on the same volume. Only a complete write, checksum and close allow the slot to be replaced. Version the format when the interpretation of any section changes.
+* A temporary memory buffer holds the snapshot until the GPU and guest workers resume. Budget additional RAM roughly equal to the checkpoint size during capture. The request thread stages the file on the same volume. Only a complete write, checksum and close allow the slot to be replaced. Version the format when the interpretation of any section changes.
 * Before relaunch, the loader checks the file size, checksum, identity, thread and object records and device section sizes. It checks identity again against the new executable. Kernel objects, file handles, fibers, CPU contexts and device bindings are rebuilt in a freshly suspended game. Never copy a host stack, native handle or codec pointer into a state.
 * A failure after teardown must abort the new launch before guest dispatch. The previous running session is no longer available at that stage. Keep the slot for diagnosis.
 
@@ -28,3 +28,28 @@ For a release test, use a disposable storage root and an offline game. Check the
 5. Test a damaged copy in the disposable profile. A failed integrity check must leave gameplay responsive. Verify a failed write leaves the previous checkpoint usable.
 6. Confirm normal launch, menu pause and resume, ordinary in-game saves and exit still work. Inspect the log for new errors. Run the same checks with a signed-in local profile when changing profile or storage logic.
 7. Start Quantum of Solace with a local profile already signed in and networking disabled. The title must be able to construct a storage path offline without entering a restart loop. In the first mission, capture, move, reload, and observe input, AI, audio decoder errors and continued playback. Exit and load again with the same profile.
+
+
+## Multi-object waits and campaign regression
+
+Direct kernel WaitAny and WaitAll calls preserve the ordered list of up to
+64 targets, their guest identities, alertability, remaining timeout and
+pending WaitAny pulses. Restore rebinds the objects before scheduling any
+restored thread. Indirect host calls without a safe return address must still
+decline capture. Existing single-object and delay records keep their encoding.
+Waternoose versions without multi-object support will reject such records.
+
+Use Assassin’s Creed III single-player on Windows for changes to launch module
+selection, wait handling or profiles. Use a fresh disposable Arcadia storage root.
+
+1. Verify that Player signs in, choose offline play and name a campaign.
+2. Save a state near the cave entrance. Move away, reload it and verify
+   position, movement and frame updates.
+3. Follow the group to the graffiti wall and into the temple. Wait for the
+   game’s autosave to finish. Verify the campaign files in profile storage.
+4. Exit completely and restart with the same storage root. Check that the
+   first log survives and Player signs in again. Use the game's own campaign
+   slot first and verify that the temple loads.
+5. Load the Waternoose state. Verify that the active game module is restored
+   and Desmond is back outside the cave. Walk, save again and reload the new
+   checkpoint. Verify the native campaign is still readable after restart.

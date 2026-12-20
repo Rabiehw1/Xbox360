@@ -58,7 +58,16 @@ When Arcadia launches a game, its Power On film and the Waternoose opening run i
 game window while the title loads. Direct command-line game launches play the Waternoose
 opening alone. Press A, Start, Enter or Escape after releasing the launch button to skip.
 The in-game audio and controls stay muted during playback. The library and unattended
-runs do not play the opening. A first-run profile prompt follows playback if needed.
+runs do not play the opening.
+
+When Arcadia launches a game with an empty storage folder, Waternoose creates
+and signs in a local **Player** profile for normal in-game saves. If existing
+data needs migration, Waternoose offers the profile setup dialog instead.
+Check the profile in the top right before starting a campaign.
+
+Waternoose keeps the prior session log beside the active log with a
+`.previous` suffix. In Arcadia, check `consoles/xbox360/logs/waternoose.log`
+and `waternoose.log.previous` when troubleshooting across a restart.
 
 Press **Guide** or **Escape**, or hold **Back + Start** for one second, to pause and
 open the game menu. B, Guide and Escape go back one level.
