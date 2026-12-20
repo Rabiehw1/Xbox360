@@ -40,7 +40,8 @@ uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait);
 
 uint32_t KeDelayExecutionThread(uint32_t processor_mode, uint32_t alertable,
                                 uint64_t* interval_ptr,
-                                cpu::ppc::PPCContext* ctx);
+                                cpu::ppc::PPCContext* ctx,
+                                uint32_t resume_pc = 0);
 
 uint32_t ExCreateThread(xe::be<uint32_t>* handle_ptr, uint32_t stack_size,
                         xe::be<uint32_t>* thread_id_ptr,

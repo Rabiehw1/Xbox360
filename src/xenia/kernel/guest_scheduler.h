@@ -59,8 +59,8 @@ class GuestScheduler {
   bool WithDispatchStopped(std::chrono::milliseconds timeout,
                            const std::function<bool()>& visitor);
 
-  // A CPU-only capture. Reject fibers without a translated continuation
-  // rather than assuming the link register is the next instruction.
+  // A CPU-only capture. Require a translated block boundary or a direct
+  // guest wait export with a known continuation. Leave out unchanged on failure.
   bool CaptureGuestRegisters(std::chrono::milliseconds timeout,
                              std::vector<ThreadRegisterSnapshot>& out);
 

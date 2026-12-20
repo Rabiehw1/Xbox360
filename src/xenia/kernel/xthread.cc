@@ -9,6 +9,8 @@
 
 #include "xenia/kernel/xthread.h"
 
+#include <cstring>
+
 #if XE_PLATFORM_LINUX || XE_PLATFORM_ANDROID || XE_PLATFORM_MAC
 #include <pthread.h>
 #endif
@@ -428,7 +430,7 @@ X_STATUS XThread::Create() {
   pcr->pcr_ptr = pcr_address_;
   pcr->prcb_data.current_thread = guest_object();
   pcr->prcb = pcr_address_ + offsetof(X_KPCR, prcb_data);
-  pcr->host_stash = reinterpret_cast<uint64_t>(thread_state_->context());
+  std::memset(pcr->unk_38, 0, sizeof(pcr->unk_38));
   pcr->stack_base_ptr = stack_base_;
   pcr->stack_end_ptr = stack_limit_;
 
@@ -1212,7 +1214,7 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
 }
 
 X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable,
-                        uint64_t interval) {
+                        uint64_t interval, uint32_t resume_pc) {
   int64_t timeout_ticks = interval;
   uint32_t timeout_ms;
   if (timeout_ticks > 0) {
@@ -1256,7 +1258,11 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable,
       // Passing the deadline lets the re-poll gate park this fiber until it
       // expires. Without it the sleep woke every kPollBackoffMs just to
       // re-check a clock that nothing else can advance.
+      auto& links = scheduler_links();
+      links.wait_resume_pc = resume_pc;
+      links.wait_mode = processor_mode;
       scheduler->BlockCurrentThread(deadline, 0, alertable != 0);
+      links.wait_resume_pc = 0;
     }
     clear_cooperative_wait_shape();
     return X_STATUS_SUCCESS;
