@@ -82,6 +82,10 @@
 #include "xenia/vfs/xbox_original_data.h"
 #include "xenia/vfs/xex_metadata.h"
 #include "xenia/vfs/zar_metadata.h"
+#if XE_PLATFORM_WIN32
+#include "xenia/kernel/xam/xam_xnet.h"
+#include "xenia/machine_image.h"
+#endif
 
 #if XE_ARCH_AMD64
 #include "xenia/cpu/backend/x64/x64_backend.h"
@@ -226,7 +230,10 @@ Emulator::Emulator(const std::filesystem::path& command_line,
   }
 }
 
-Emulator::~Emulator() { Shutdown(); }
+Emulator::~Emulator() {
+  if (checkpoint_job_.valid()) checkpoint_job_.wait();
+  Shutdown();
+}
 
 void Emulator::Shutdown() {
   XELOGI("Emulator::Shutdown: starting teardown");
@@ -1654,6 +1661,118 @@ void Emulator::RelaunchTitle(const std::string& host_path,
   XELOGI("RelaunchTitle: relaunch complete");
 }
 
+#if XE_PLATFORM_WIN32
+namespace {
+std::filesystem::path CheckpointSlot(Emulator& emulator) {
+  const auto id = state::CurrentIdentity(emulator);
+  if (!id.title || !id.executable) return {};
+  return emulator.storage_root() / "states" / fmt::format("{:08X}", id.title) /
+         fmt::format("{:016X}-{:016X}.wns", id.profile, id.executable);
+}
+
+// A queued request may be cancelled if the GPU has stopped servicing work.
+// Once it starts, keep the launch lock until the callback actually finishes.
+bool OnCheckpointBoundary(Emulator& emulator, std::filesystem::path path,
+                          bool load) {
+  auto* cp = emulator.graphics_system()->command_processor();
+  if (!cp) return false;
+  auto claimed = std::make_shared<std::atomic<bool>>(false);
+  auto result = std::make_shared<std::promise<bool>>();
+  auto future = result->get_future();
+  cp->CallInThread([&emulator, cp, path = std::move(path), claimed, result, load] {
+    if (claimed->exchange(true)) return;
+    bool ok = false;
+    try {
+      ok = load ? state::RestoreBeforeDispatch(emulator, *cp, path)
+                : state::CaptureToFile(emulator, *cp, path);
+    } catch (const std::exception& e) {
+      XELOGE("State: checkpoint failed: {}", e.what());
+    }
+    result->set_value(ok);
+  });
+  if (future.wait_for(std::chrono::seconds(5)) != std::future_status::ready &&
+      !claimed->exchange(true)) {
+    XELOGW("State: no GPU boundary available");
+    return false;
+  }
+  return future.get();
+}
+}  // namespace
+#endif
+
+void Emulator::CheckpointAvailability(bool& save, bool& load) {
+  save = load = false;
+#if XE_PLATFORM_WIN32
+  std::unique_lock lock(launch_mutex_, std::try_to_lock);
+  if (!lock || checkpoint_busy() || !is_title_open() || is_relaunching() ||
+      !kernel_state_ || !graphics_system_ || !audio_system_ ||
+      last_launch_path_.empty() || cvars::gpu != "vulkan" ||
+      kernel::xam::XNetEnabled() || kernel::IsSystemTitle(title_id())) return;
+  const auto path = CheckpointSlot(*this);
+  save = !path.empty();
+  std::error_code ec;
+  load = save && std::filesystem::is_regular_file(path, ec);
+#endif
+}
+
+bool Emulator::RequestCheckpoint(bool load, std::function<void(bool)> completion) {
+#if XE_PLATFORM_WIN32
+  std::unique_lock lock(launch_mutex_, std::try_to_lock);
+  if (!lock) return false;
+  bool can_save, can_load;
+  CheckpointAvailability(can_save, can_load);
+  if (!(load ? can_load : can_save)) return false;
+  const auto slot = CheckpointSlot(*this);
+  const auto generation = relaunch_requests_.load();
+  checkpoint_busy_ = true;
+  auto job = [this, load, slot, generation, completion = std::move(completion)] {
+    bool ok = false;
+    {
+      std::lock_guard guard(launch_mutex_);
+      try {
+        if (generation == relaunch_requests_.load() && is_title_open() &&
+            !is_relaunching() && slot == CheckpointSlot(*this)) {
+          if (load) {
+            // Check title, profile and integrity before stopping the old game.
+            // Restore checks again against the fresh executable.
+            std::ifstream file;
+            auto image = std::make_unique<state::MachineImage>();
+            if (state::Open(slot, state::CurrentIdentity(*this), file) &&
+                image->Read(file)) {
+              file.close();
+              image.reset();
+              checkpoint_restored_ = false;
+              checkpoint_to_restore_ = slot;
+              const auto path = xe::path_to_utf8(last_launch_path_);
+              const auto package = last_launch_package_;
+              RelaunchTitle(path, {}, 0, {}, true, package);
+              ok = checkpoint_restored_;
+            } else {
+              XELOGW("State: rejected invalid checkpoint before relaunch");
+            }
+          } else {
+            ok = OnCheckpointBoundary(*this, slot, false);
+          }
+        }
+      } catch (const std::exception& e) {
+        XELOGE("State: checkpoint request failed: {}", e.what());
+      }
+      checkpoint_to_restore_.clear();
+    }
+    XELOGI("State: {} {}", load ? "load" : "save", ok ? "complete" : "failed");
+    checkpoint_busy_ = false;
+    completion(ok);
+  };
+  try {
+    checkpoint_job_ = std::async(std::launch::async, std::move(job));
+    return true;
+  } catch (const std::system_error&) {
+    checkpoint_busy_ = false;
+  }
+#endif
+  return false;
+}
+
 bool Emulator::CanRelaunchInProcess() {
   return cvars::in_process_title_relaunch;
 }
@@ -2412,6 +2531,16 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
   if (kernel::IsSystemTitle(kernel_state_->title_id())) {
     PrepareSystemTitle();
   }
+
+#if XE_PLATFORM_WIN32
+  if (!checkpoint_to_restore_.empty()) {
+    auto slot = std::move(checkpoint_to_restore_);
+    checkpoint_to_restore_.clear();
+    checkpoint_restored_ = OnCheckpointBoundary(*this, std::move(slot), true);
+    // Restore dispatches the saved runnable set, including the launch thread.
+    return checkpoint_restored_ ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
+  }
+#endif
 
   // Drops the launch suspend.
   if (!boot_animation || !PlayBootAnimation()) {

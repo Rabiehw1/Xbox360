@@ -36,6 +36,8 @@ struct Setting;
 // What a tile asks the host to do once the menu has closed.
 enum class GameMenuAction {
   kResume,
+  kSaveState,
+  kLoadState,
   kScreenshot,
   kRestart,
   kChangeDisc,
@@ -47,6 +49,8 @@ struct GameMenuContext {
   std::string emulator;              // "Waternoose"
   bool launched_by_arcadia = false;  // caption and footer label
   bool can_change_disc = false;
+  bool can_save_state = false;
+  bool can_load_state = false;
 };
 
 // One saved game, as Manage saves lists it.
@@ -59,8 +63,7 @@ struct GameMenuSave {
 
 // The Arcadia game menu (Arcadia, docs/game-menu-and-settings.md): the card,
 // tiles, fonts and colours Arcadia's emulators share, with Waternoose's
-// settings and saves pages. Waternoose has no save states, so those two tiles
-// stay greyed out.
+// settings and saves pages. Each title and profile has its own state slot.
 //
 // Like every ImGuiDialog it deletes itself when it closes. The host pauses the
 // game before opening it and resumes it in the close callback, which runs
