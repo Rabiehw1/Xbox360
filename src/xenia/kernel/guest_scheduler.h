@@ -54,6 +54,7 @@ class GuestScheduler {
   // after).
   void EnsureStarted();
   void Shutdown();
+  void SetMenuPaused(bool paused) { menu_paused_.store(paused); }
 
   // Only guest dispatch is stopped. Device workers and I/O need separate
   // fences. The visitor must not wait on guest work or initiate shutdown.
@@ -373,6 +374,7 @@ class GuestScheduler {
   // Guards every CPU's ready and blocked lists. Never held across a fiber
   // switch.
   std::mutex lock_;
+  std::atomic<bool> menu_paused_{false};
   DispatchBarrier dispatch_barrier_{kMaxCpus};
   std::atomic<bool> dispatch_ready_{false};
   Cpu cpus_[kMaxCpus];

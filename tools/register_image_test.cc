@@ -92,6 +92,35 @@ int main(int argc, char** argv) {
   std::istringstream short_input(invalid.str());
   Check(!xe::kernel::ReadThreadRecords(short_input, restored));
   Check(restored.size() == 1 && restored[0].thread_id == 47);
+  for (bool all : {false, true}) {
+    auto multi = restored.front();
+    multi.wait = xe::kernel::SingleWaitSnapshot{0, 0, 6, 1, 640, true,
+                                                 true, false};
+    multi.wait->all = all;
+    for (uint32_t i = 1; i <= 64; ++i) {
+      multi.wait->targets.push_back({4 * i, 0x30000000 + 128 * i,
+                                     uint32_t(!all && i == 3)});
+    }
+    std::stringstream stream;
+    Check(xe::kernel::WriteThreadRecords(stream, {multi}));
+    decltype(restored) loaded;
+    Check(xe::kernel::ReadThreadRecords(stream, loaded));
+    const auto& w = *loaded.front().wait;
+    Check(w.all == all && w.targets.size() == 64 && w.timed &&
+          w.remaining_ms == 640 && w.alertable);
+    for (uint32_t i = 0; i < 64; ++i) {
+      Check(w.targets[i].handle == 4 * (i + 1) &&
+            w.targets[i].address == 0x30000000 + 128 * (i + 1) &&
+            w.targets[i].pulsed == uint32_t(!all && i == 2));
+    }
+    auto truncated = stream.str();
+    truncated.pop_back();
+    std::istringstream cut(truncated);
+    Check(!xe::kernel::ReadThreadRecords(cut, loaded));
+    multi.wait->targets.push_back({400, 0x31000000, 0});
+    Check(!xe::kernel::WriteThreadRecords(stream, {multi}));
+  }
+  std::puts("PASS: WaitAny and WaitAll order, pulses, timeouts and bounds");
   auto delayed = restored.front();
   delayed.wait = xe::kernel::SingleWaitSnapshot{0, 0, 0, 1, 325, true, true,
                                                 false, true};
