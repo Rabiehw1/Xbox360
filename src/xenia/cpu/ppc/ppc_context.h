@@ -524,6 +524,21 @@ typedef struct alignas(64) PPCContext_s {
   bool CompareRegWithString(const char* name, const char* value,
                             std::string& result) const;
 } PPCContext;
+
+// Track the guest invocation across a cooperative fiber switch. Nested
+// callbacks cannot be resumed without the host frames beneath them.
+class GuestEntryScope {
+ public:
+  explicit GuestEntryScope(PPCContext* context) : context_(context) {
+    ++context_->guest_entry_depth;
+  }
+  ~GuestEntryScope() { --context_->guest_entry_depth; }
+  GuestEntryScope(const GuestEntryScope&) = delete;
+  GuestEntryScope& operator=(const GuestEntryScope&) = delete;
+
+ private:
+  PPCContext* context_;
+};
 #pragma pack(pop)
 constexpr size_t ppcctx_size = sizeof(PPCContext);
 static_assert(sizeof(PPCContext) % 64 == 0, "64b padded");

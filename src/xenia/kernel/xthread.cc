@@ -765,6 +765,9 @@ void XThread::FinishRestoredWait() {
   auto w = *restored_wait_;
   restored_wait_.reset();
   auto* ctx = thread_state_->context();
+  // This wait is the continuation of a top-level guest invocation. It
+  // can remain parked through the next save, before ExecuteRaw runs.
+  cpu::ppc::GuestEntryScope entry(ctx);
   X_STATUS status;
   if (w.delay) {
     status = Delay(w.mode, w.alertable, 0, restored_pc_, &w);
