@@ -2,6 +2,7 @@
 #pragma once
 #include "xenia/base/clock.h"
 #include "xenia/kernel/kernel_image.h"
+#include "xenia/kernel/offline_image.h"
 #include "xenia/kernel/xevent.h"
 #include "xenia/kernel/xfile.h"
 #include "xenia/kernel/xiocompletion.h"
@@ -31,6 +32,8 @@ class KernelImageCapture {
       return true;
     };
     switch (object.type()) {
+      case Type::Socket: return OfflineImage::CaptureSocket(object, data);
+      case Type::Session: return OfflineImage::CaptureSession(object, data);
       case Type::Thread: {
         auto& t = static_cast<XThread&>(object);
         auto& p = t.creation_params_;

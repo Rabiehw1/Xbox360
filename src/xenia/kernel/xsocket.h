@@ -109,6 +109,7 @@ struct XWSAOVERLAPPED {
 };
 
 class XSocket : public XObject {
+  friend struct OfflineImage;
  public:
   static const XObject::Type kObjectType = XObject::Type::Socket;
 

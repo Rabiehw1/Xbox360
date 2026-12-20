@@ -23,6 +23,7 @@
 #include "xenia/kernel/xam/user_tracker.h"
 #include "xenia/kernel/xam/xam_live.h"
 #include "xenia/kernel/xam/xam_state.h"
+#include "xenia/kernel/offline_image.h"
 #include "xenia/kernel/xam/xam_xnet.h"
 #include "xenia/net/live_directory.h"
 #include "xenia/net/xnet.h"
@@ -721,6 +722,48 @@ uint32_t XSession::CreatorContext(uint32_t id) const {
     return 0;
   }
   return xam->user_tracker()->GetUserContext(profile->xuid(), id).value_or(0);
+}
+
+// An offline lobby is a list of local players. Never serialize transport
+// keys, join a service or advertise a session during a restore.
+bool OfflineImage::CaptureSession(XObject& object, Words& p) {
+  auto& s = static_cast<XSession&>(object);
+  std::unique_lock lock(s.mutex_, std::try_to_lock);
+  if (!lock || xam::XNetEnabled() || s.listed_ || s.registered_key_ ||
+      !s.presence_users_.empty() || s.members_.size() > 64) return false;
+  p = {s.flags_, s.user_index_, s.max_public_slots_, s.max_private_slots_,
+       s.game_type_, s.game_mode_, uint32_t(s.state_), uint32_t(s.nonce_),
+       uint32_t(s.nonce_ >> 32)};
+  for (const auto& member : s.members_) {
+    p.insert(p.end(), {uint32_t(member.xuid), uint32_t(member.xuid >> 32),
+                       member.user_index, uint32_t(member.private_slot)});
+  }
+  return true;
+}
+
+XObject* OfflineImage::MakeSession(KernelState& state) {
+  return new XSession(&state);
+}
+
+bool OfflineImage::RestoreSession(XObject& object, const Words& p) {
+  if (p.size() < 9 || p.size() > 9 + 4 * 64 || (p.size() - 9) % 4 ||
+      p[6] > XSession::kDeleted || xam::XNetEnabled()) return false;
+  auto& s = static_cast<XSession&>(object);
+  std::lock_guard lock(s.mutex_);
+  if (s.listed_ || s.registered_key_ || !s.members_.empty()) return false;
+  s.flags_ = p[0];
+  s.user_index_ = p[1];
+  s.max_public_slots_ = p[2];
+  s.max_private_slots_ = p[3];
+  s.game_type_ = p[4];
+  s.game_mode_ = p[5];
+  s.state_ = XSession::State(p[6]);
+  s.nonce_ = uint64_t(p[7]) | (uint64_t(p[8]) << 32);
+  for (size_t i = 9; i < p.size(); i += 4) {
+    s.members_.push_back({uint64_t(p[i]) | (uint64_t(p[i+1]) << 32),
+                          p[i+2], p[i+3] != 0});
+  }
+  return true;
 }
 
 }  // namespace kernel

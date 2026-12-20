@@ -51,6 +51,8 @@ class KernelImageRestore {
             XFAILED(source->Open(p[2], &file)) || !file) return nullptr;
         return new XFile(&state_, file, p[3] != 0, p[4] != 0, p[5] != 0);
       }
+      case Type::Socket: return OfflineImage::MakeSocket(state_);
+      case Type::Session: return OfflineImage::MakeSession(state_);
       case Type::Thread: {
         if (p.size() != 28 || !p[1] || p[2] || !entry.body ||
             (p[9] && p[9] != state_.GetTitleProcess())) return nullptr;
@@ -171,6 +173,8 @@ class KernelImageRestore {
       return true;
     };
     switch (object.type()) {
+      case Type::Socket: return OfflineImage::RestoreSocket(object, p);
+      case Type::Session: return OfflineImage::RestoreSession(object, p);
       case Type::Thread: return true;
       case Type::Event: {
         if (p.size() != 2) return false;
