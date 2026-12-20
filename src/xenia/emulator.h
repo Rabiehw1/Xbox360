@@ -127,6 +127,11 @@ class Emulator {
   void ReportMissingXeFuFile(std::string file) {
     missing_xefu_file_ = std::move(file);
   }
+  // The executable a launch couldn't start because it's encrypted and
+  // keys.txt has no key for it, for the UI to explain once. Empty when none.
+  std::string TakeEncryptedModule() {
+    return std::exchange(encrypted_module_, {});
+  }
   // The original Xbox game XeFu runs, the file it was launched from and what
   // its executable says about it. Empty when the executable can't be read.
   const std::filesystem::path& xbox_disc_path() const {
@@ -695,6 +700,7 @@ class Emulator {
   mutable std::mutex running_xbe_mutex_;
   std::optional<vfs::XbeMetadata> running_xbe_;
   std::string missing_xefu_file_;
+  std::string encrypted_module_;
   DiscProvider disc_provider_;
   mutable std::mutex library_titles_mutex_;
   std::shared_ptr<const std::vector<LibraryTitle>> library_titles_;

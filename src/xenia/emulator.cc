@@ -691,6 +691,7 @@ X_STATUS Emulator::LaunchPath(const std::filesystem::path& path,
   }
   // A file an earlier launch missed says nothing about this one.
   missing_xefu_file_.clear();
+  encrypted_module_.clear();
   indie_package_.reset();
   // The drive starts empty.
   {
@@ -2631,10 +2632,17 @@ X_STATUS Emulator::PrepareLaunch(const std::filesystem::path& path,
   auto xam = kernel_state()->GetKernelModule<kernel::xam::XamModule>("xam.xex");
 
   XELOGI("Loading module {}", module_path);
-  auto module = kernel_state_->LoadUserModule(module_path);
+  X_STATUS load_status = X_STATUS_SUCCESS;
+  auto module = kernel_state_->LoadUserModule(module_path, true, &load_status);
   if (!module) {
-    XELOGE("Failed to load user module {}",
+    XELOGE("Failed to load user module {} from {}", module_path,
            xe::strip_pii(xe::path_to_utf8(path)));
+    // The file is there but can't run, so the launcher's fallback to the
+    // default module would only start a title that asks for it again.
+    if (load_status == X_STATUS_INVALID_IMAGE_FORMAT) {
+      encrypted_module_ = xe::utf8::find_name_from_guest_path(module_path);
+      return load_status;
+    }
     return X_STATUS_NOT_FOUND;
   }
 

@@ -1223,6 +1223,7 @@ bool XexModule::Load(const std::string_view name, const std::string_view path,
     const auto* format = opt_file_format_info();
     if (format && format->encryption_type == XEX_ENCRYPTION_NORMAL &&
         !xe::player_keys::Has(Key::kXex2Retail)) {
+      needs_player_key_ = true;
       XELOGE(
           "{} is encrypted and keys.txt has no xex2_retail_key. Decrypt the "
           "game first, or add your own key (see README)",
