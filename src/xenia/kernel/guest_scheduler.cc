@@ -328,32 +328,63 @@ bool GuestScheduler::CaptureGuestRegisters(
   bool captured = WithDispatchStopped(timeout, [&] {
     auto threads = kernel_state_->object_table()->GetObjectsByType<XThread>();
     staged.reserve(threads.size());
-    size_t blocked = 0, missing_pc = 0, inactive = 0;
+    size_t blocked = 0, missing_pc = 0, inactive = 0, waits = 0;
+    std::unordered_set<XThread*> seen;
+    const uint64_t now = Clock::QueryHostUptimeMillis();
     std::lock_guard<std::mutex> guard(lock_);
     for (const auto& thread : threads) {
-      if (!thread || !thread->is_guest_thread()) continue;
+      if (!thread || !thread->is_guest_thread() ||
+          !seen.insert(thread.get()).second) continue;
       auto& links = thread->scheduler_links();
-      if (links.blocked) {
-        ++blocked;
+      if (!thread->is_running() && !links.queued && !links.blocked &&
+          !links.running && !links.suspended &&
+          thread->guest_object<X_KTHREAD>()->thread_state == KTHREAD_STATE_TERMINATED) {
+        // Exited threads still have waitable kernel objects, but no registers.
         continue;
       }
       if (!thread->is_running() || !thread->thread_state() || links.running ||
-          links.terminate_pending.load() || (!links.queued && !links.suspended)) {
+          links.terminate_pending.load() ||
+          (!links.blocked && !links.queued && !links.suspended)) {
+        XELOGD("CPU snapshot: inactive thread {:08X}, state {}, has run {}",
+               thread->thread_id(),
+               unsigned(thread->guest_object<X_KTHREAD>()->thread_state),
+               links.has_run);
         ++inactive;
         continue;
       }
       const auto* context = thread->thread_state()->context();
-      if (!context || !context->parked_guest_pc ||
-          (context->parked_guest_pc & 3)) {
+      uint32_t pc = context->parked_guest_pc;
+      std::optional<SingleWaitSnapshot> pending;
+      if (links.blocked) {
+        auto* target = thread->cooperative_wait_object();
+        if (!links.wait_resume_pc || !links.object_wait || !target ||
+            links.wait_handle_count != 1 || !links.wait_interruptible ||
+            links.wait_kind != uint8_t(XThread::CooperativeWaitKind::kSingle)) {
+          XELOGD("CPU snapshot: waiting thread {:08X}, wait kind {}, handles {}, interruptible {}, direct {}",
+                 thread->thread_id(), unsigned(links.wait_kind),
+                 unsigned(links.wait_handle_count), links.wait_interruptible,
+                 links.wait_resume_pc != 0);
+          ++blocked;
+          continue;
+        }
+        pc = links.wait_resume_pc;
+        uint64_t deadline = links.wait_deadline_ms;
+        pending = SingleWaitSnapshot{
+            links.wait_handles[0], target->guest_object(), links.wait_reason,
+            links.wait_mode, deadline > now ? deadline - now : 0,
+            deadline != 0, links.wait_alertable,
+            links.wait_entry_pulse != target->cooperative_pulse_epoch()};
+        ++waits;
+      }
+      if (!pc || (pc & 3) || pc == 0xBCBCBCBC) {
         ++missing_pc;
         continue;
       }
       staged.push_back({thread->thread_id(),
-                        cpu::ppc::RegisterImage::Capture(
-                            *context, context->parked_guest_pc)});
+                        cpu::ppc::RegisterImage::Capture(*context, pc), pending});
     }
-    XELOGI("CPU snapshot: translated={} blocked={} missing_pc={} inactive={}",
-           staged.size(), blocked, missing_pc, inactive);
+    XELOGI("CPU snapshot: captured={} waits={} blocked={} missing_pc={} inactive={}",
+           staged.size(), waits, blocked, missing_pc, inactive);
     return !staged.empty() && !blocked && !missing_pc && !inactive;
   });
   if (captured) out.swap(staged);

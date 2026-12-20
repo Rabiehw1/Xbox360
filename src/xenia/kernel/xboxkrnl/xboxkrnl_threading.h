@@ -31,10 +31,10 @@ uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, xe::be<uint32_t>* handles,
 
 uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason,
                                  uint32_t processor_mode, uint32_t alertable,
-                                 uint64_t* timeout_ptr);
+                                 uint64_t* timeout_ptr, uint32_t resume_pc = 0);
 
 uint32_t NtWaitForSingleObjectEx(uint32_t object_handle, uint32_t wait_mode,
-                                 uint32_t alertable, uint64_t* timeout_ptr);
+                                 uint32_t alertable, uint64_t* timeout_ptr, uint32_t resume_pc = 0);
 
 uint32_t xeKeSetEvent(X_KEVENT* event_ptr, uint32_t increment, uint32_t wait);
 
