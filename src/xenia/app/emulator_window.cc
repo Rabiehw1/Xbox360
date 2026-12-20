@@ -646,6 +646,7 @@ std::unique_ptr<EmulatorWindow> EmulatorWindow::Create(
 }
 
 EmulatorWindow::~EmulatorWindow() {
+  tv_pause_timer_.reset();
   library_fill_alive_->store(false);
   session_counts_.reset();
 
@@ -1055,6 +1056,24 @@ void EmulatorWindow::OnEmulatorInitialized() {
   if ((arcadia_tv::active() || cvars::fullscreen) && MayTakeFocus() &&
       (target_pending_launch_ || emulator_->is_title_open())) {
     SetFullscreen(true);
+  }
+
+  // The FPS timer is tied to title presentation. TV disconnects must also
+  // work without frames, a connected controller or the SDL input backend.
+  if (arcadia_tv::active()) {
+    tv_pause_timer_ = std::make_unique<wxTimer>();
+    tv_pause_timer_->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+      const bool ready = !opening::active && emulator_->is_title_open() &&
+                         !emulator_->is_relaunching() && !emulator_->checkpoint_busy();
+      if (game_menu_ || !arcadia_tv::take_pause(ready && !HasOpenDialogs())) {
+        return;
+      }
+      ToggleGameMenu();
+      if (game_menu_) {
+        XELOGI("Helios: paused the title and opened the game menu");
+      }
+    });
+    tv_pause_timer_->Start(75);
   }
 
   // Poll controllers for the guide button and game list navigation, which also
@@ -4122,13 +4141,6 @@ void EmulatorWindow::StartFrameRateTimer() {
       UpdateTitle();
       if (presenter_painting_) {
         presenter_painting_->RefreshFrameRateOverlayFromUIThread();
-      }
-      // Poll on the UI thread, even after the virtual controller disappears.
-      if (arcadia_tv::active() &&
-          arcadia_tv::take_pause(game_menu_ || (!opening::active && emulator_->is_title_open() &&
-                                 !emulator_->is_relaunching() && !emulator_->checkpoint_busy() &&
-                                 !HasOpenDialogs())) && !game_menu_) {
-        ToggleGameMenu();
       }
       if (profile_prompt_pending_ && !opening::active && !HasOpenDialogs() &&
           emulator_->is_title_open() && !emulator_->is_relaunching()) {
