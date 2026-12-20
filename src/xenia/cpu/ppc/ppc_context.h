@@ -461,6 +461,10 @@ typedef struct alignas(64) PPCContext_s {
   // boundary. A blocked kernel call must be resumed by its own continuation.
   uint32_t parked_guest_pc;
 
+  // Host-to-guest callbacks can reenter this context. A nested invocation
+  // would return into a host stack that no longer exists after restart.
+  uint32_t guest_entry_depth;
+
   template <typename T = uint8_t*>
   inline T TranslateVirtual(uint32_t guest_address) XE_RESTRICT const {
     static_assert(std::is_pointer_v<T>);

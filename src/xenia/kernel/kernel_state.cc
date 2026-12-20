@@ -1303,6 +1303,17 @@ object_ref<XThread> KernelState::GetThreadByID(uint32_t thread_id) {
   return retain_object(thread);
 }
 
+std::vector<object_ref<XThread>> KernelState::RetainRegisteredThreads() {
+  std::vector<object_ref<XThread>> threads;
+  auto global_lock = global_critical_region_.Acquire();
+  threads.reserve(threads_by_id_.size());
+  for (const auto& entry : threads_by_id_) {
+    auto* thread = entry.second;
+    if (thread->TryRetain()) threads.emplace_back(thread);
+  }
+  return threads;
+}
+
 std::vector<uint32_t> KernelState::GetAllThreadIDs() {
   auto global_lock = global_critical_region_.Acquire();
 

@@ -87,7 +87,9 @@ int main(int argc, char** argv) {
     Check(!RegisterImage::Restore(bad, ctx, pc));
     Check(ctx.r[31] == 0 && pc == 0);
   }
+  ctx.guest_entry_depth = 2;
   Check(RegisterImage::Restore(bytes, ctx, pc));
+  Check(ctx.guest_entry_depth == 2);
   Check(pc == kAddress && ctx.r[31] == 0x123456789abcdef0ull);
   Check(ctx.lr == 0x82051148 && ctx.ctr == 0x90000020 && ctx.msr == 0x12340000);
   Check(std::bit_cast<uint64_t>(ctx.f[19]) == 0x7ff8000000000567ull);
