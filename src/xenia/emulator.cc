@@ -62,6 +62,9 @@
 #include "xenia/kernel/xfile.h"
 #include "xenia/kernel/xthread.h"
 #include "xenia/memory.h"
+#include "xenia/machine_image.h"
+#include <future>
+#include <cstdlib>
 #include "xenia/ui/file_picker.h"
 #include "xenia/ui/imgui_dialog.h"
 #include "xenia/ui/imgui_drawer.h"
@@ -2410,6 +2413,27 @@ X_STATUS Emulator::CompleteLaunch(const std::filesystem::path& path,
   // A dashboard asks for xam's resources as soon as it starts.
   if (kernel::IsSystemTitle(kernel_state_->title_id())) {
     PrepareSystemTitle();
+  }
+
+  if (std::getenv("WATERNOOSE_TEST_RESTART")) {
+    auto* cp = graphics_system_->command_processor();
+    auto result = std::make_shared<std::promise<bool>>();
+    auto future = result->get_future();
+    cp->CallInThread([this, cp, result] {
+      bool ok = xe::state::RestoreBeforeDispatch(*this, *cp,
+                                                 storage_root() / "validation.wns");
+      XELOGI("State boot dispatch={}", ok);
+      result->set_value(ok);
+    });
+    if (future.wait_for(std::chrono::seconds(25)) != std::future_status::ready) {
+      XELOGE("State: isolated boot timeout");
+      std::quick_exit(71);
+    }
+    if (!future.get()) {
+      XELOGE("State: isolated boot cancelled");
+      std::quick_exit(72);
+    }
+    return X_STATUS_SUCCESS;
   }
 
   // Drops the launch suspend.

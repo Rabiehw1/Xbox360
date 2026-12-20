@@ -112,7 +112,8 @@ class KernelImageRestore {
         }
       }
       if (i == objects_.size()) {
-        XELOGW("State: unmatched boot object type {}", uint32_t(obj->type()));
+        XELOGW("State: unmatched boot object type {} handle={:08X} body={:08X}",
+               uint32_t(obj->type()), obj->handle(), obj->guest_object());
         return false;
       }
     }
@@ -273,7 +274,10 @@ class KernelImageRestore {
       if (objects_[i]->type() != Type::Thread) continue;
       auto& t = *static_cast<XThread*>(objects_[i].get());
       const auto& record = image.objects[i];
-      if (!InitThread(t, record)) return false;
+      if (!InitThread(t, record)) {
+        XELOGW("State: failed to bind thread {:08X}", t.thread_id());
+        return false;
+      }
       const auto& p = record.payload;
       if (!p[1] || !p[3]) continue;
       if (!running.insert(p[0]).second || p[18] > 31 || p[19] > 31) return false;
@@ -291,7 +295,10 @@ class KernelImageRestore {
     for (auto& record : records) {
       if (!running.erase(record.thread_id)) return false;
       auto thread = state_.GetThreadByID(record.thread_id);
-      if (!thread || !thread->PrepareContinuation(record)) return false;
+      if (!thread || !thread->PrepareContinuation(record)) {
+        XELOGW("State: failed continuation {:08X}", record.thread_id);
+        return false;
+      }
       ready_.push_back(thread.get());
     }
     return running.empty() && !ready_.empty();
