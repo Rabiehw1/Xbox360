@@ -753,6 +753,9 @@ class XThread : public XObject, public cpu::Thread {
     // Direct guest wait exports only. An internal wait may still have
     // side effects pending in its host caller, so it cannot return to LR.
     uint32_t wait_resume_pc = 0;
+    // Remains true after the scheduler readies a waiter, until the fiber
+    // actually runs again and can finish its pending wait.
+    bool parked_in_wait = false;
     uint32_t wait_entry_pulse = 0;
     uint32_t wait_reason = 0;
     uint32_t wait_mode = 0;
