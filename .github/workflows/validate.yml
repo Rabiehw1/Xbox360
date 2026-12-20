@@ -57,8 +57,8 @@ jobs:
         path: ${{ env.SCCACHE_DIR }}
         # Release objects are built with /GL, so they never match the
         # objects of builds that turn link-time optimisation off.
-        key: sccache-windows-lto-${{ github.run_id }}
-        restore-keys: sccache-windows-lto-
+        key: sccache-windows-iterative-${{ github.run_id }}
+        restore-keys: sccache-windows-iterative-
 
     - uses: mozilla-actions/sccache-action@v0.0.10
 
@@ -67,7 +67,7 @@ jobs:
         CMAKE_C_COMPILER_LAUNCHER: sccache
         CMAKE_CXX_COMPILER_LAUNCHER: sccache
         XE_BUILD_VERSION: ${{ env.VERSION }}
-      run: python xenia-build.py build --config=Release --target=xenia-app
+      run: python xenia-build.py build --config=Release --target=xenia-app --disable-lto
 
     - name: sccache stats
       if: always()

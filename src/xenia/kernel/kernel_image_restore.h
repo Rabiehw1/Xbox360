@@ -132,6 +132,7 @@ class KernelImageRestore {
       }
     }
     // All old and temporary handles are pinned by objects_.
+    XELOGW("State: resetting object table");
     table_.Reset();
     table_.name_table_.clear();
     if ((image.guest_capacity && !table_.Resize(image.guest_capacity, false)) ||
@@ -273,6 +274,7 @@ class KernelImageRestore {
                const std::vector<ThreadRegisterSnapshot>& records) {
     auto lock = xe::global_critical_region::TryAcquire();
     if (!lock.owns_lock() || !Bind(image)) return false;
+    XELOGW("State: bound objects");
     std::unordered_set<uint32_t> running;
     for (size_t i = 0; i < objects_.size(); ++i) {
       if (objects_[i]->type() != Type::Thread) continue;
@@ -296,6 +298,7 @@ class KernelImageRestore {
         return false;
       }
     }
+    XELOGW("State: bound threads and dependencies");
     for (auto& record : records) {
       if (!running.erase(record.thread_id)) return false;
       auto thread = state_.GetThreadByID(record.thread_id);
@@ -309,6 +312,7 @@ class KernelImageRestore {
   }
 
   void Dispatch() {
+    XELOGW("State: dispatching {} restored threads", ready_.size());
     for (auto* thread : ready_) {
       state_.guest_scheduler()->MarkReady(thread);
     }

@@ -96,7 +96,8 @@ inline bool CaptureToFile(Emulator& machine, gpu::CommandProcessor& cp,
       attempted = true;
       image->ticks = Clock::QueryGuestTickCount();
       image->system_time = Clock::QueryGuestSystemTime();
-      if (!machine.audio_system() || !machine.audio_system()->CaptureAudio(image->audio)) {
+      XELOGW("State: GPU restored");
+    if (!machine.audio_system() || !machine.audio_system()->CaptureAudio(image->audio)) {
         XELOGW("State: audio client is busy or unsupported");
         return false;
       }
@@ -145,6 +146,7 @@ inline bool RestoreBeforeDispatch(Emulator& machine, gpu::CommandProcessor& cp,
       XELOGW("State: memory installation failed");
       return false;
     }
+    XELOGW("State: guest memory installed");
     if (!Clock::RestoreAtBoot(image->ticks, image->system_time)) {
       XELOGW("State: guest clock installation failed");
       return false;
@@ -154,10 +156,12 @@ inline bool RestoreBeforeDispatch(Emulator& machine, gpu::CommandProcessor& cp,
       XELOGW("State: kernel reconstruction failed");
       return false;
     }
+    XELOGW("State: reconstructed kernel");
     if (!cp.RestoreGraphicsAtBoot(image->graphics)) {
       XELOGW("State: GPU reconstruction failed");
       return false;
     }
+    XELOGW("State: GPU restored");
     if (!machine.audio_system() ||
         !machine.audio_system()->RestoreAudioAtBoot(image->audio)) {
       XELOGW("State: audio reconstruction failed");
