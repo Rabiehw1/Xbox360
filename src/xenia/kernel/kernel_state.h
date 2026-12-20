@@ -323,6 +323,8 @@ class KernelState {
   void OnThreadExit(XThread* thread);
   object_ref<XThread> GetThreadByID(uint32_t thread_id);
   std::vector<uint32_t> GetAllThreadIDs();
+  // A running thread may have closed its last guest-visible handle.
+  std::vector<object_ref<XThread>> RetainRegisteredThreads();
 
   void RegisterNotifyListener(XNotifyListener* listener);
   void UnregisterNotifyListener(XNotifyListener* listener);

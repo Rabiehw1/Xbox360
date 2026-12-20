@@ -326,15 +326,13 @@ bool GuestScheduler::CaptureGuestRegisters(
     std::vector<ThreadRegisterSnapshot>& out) {
   std::vector<ThreadRegisterSnapshot> staged;
   bool captured = WithDispatchStopped(timeout, [&] {
-    auto threads = kernel_state_->object_table()->GetObjectsByType<XThread>();
+    auto threads = kernel_state_->RetainRegisteredThreads();
     staged.reserve(threads.size());
     size_t blocked = 0, missing_pc = 0, inactive = 0, waits = 0;
-    std::unordered_set<XThread*> seen;
     const uint64_t now = Clock::QueryHostUptimeMillis();
     std::lock_guard<std::mutex> guard(lock_);
     for (const auto& thread : threads) {
-      if (!thread || !thread->is_guest_thread() ||
-          !seen.insert(thread.get()).second) continue;
+      if (!thread->is_guest_thread()) continue;
       auto& links = thread->scheduler_links();
       if (!thread->is_running() && !links.queued && !links.blocked &&
           !links.running && !links.suspended &&
@@ -353,6 +351,12 @@ bool GuestScheduler::CaptureGuestRegisters(
         continue;
       }
       const auto* context = thread->thread_state()->context();
+      if (context->guest_entry_depth != 1) {
+        XELOGD("CPU snapshot: thread {:08X} has {} host entries",
+               thread->thread_id(), context->guest_entry_depth);
+        ++inactive;
+        continue;
+      }
       uint32_t pc = context->parked_guest_pc;
       std::optional<SingleWaitSnapshot> pending;
       if (links.blocked) {

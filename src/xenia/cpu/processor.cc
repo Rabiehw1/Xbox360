@@ -961,6 +961,16 @@ bool Processor::DemandFunction(Function* function) {
   return true;
 }
 
+namespace {
+struct GuestEntryScope {
+  explicit GuestEntryScope(ppc::PPCContext* context) : context(context) {
+    ++context->guest_entry_depth;
+  }
+  ~GuestEntryScope() { --context->guest_entry_depth; }
+  ppc::PPCContext* context;
+};
+}  // namespace
+
 bool Processor::Execute(ThreadState* thread_state, uint32_t address) {
   SCOPE_profile_cpu_f("cpu");
 
@@ -984,6 +994,7 @@ bool Processor::Execute(ThreadState* thread_state, uint32_t address) {
   context->lr = 0xBCBCBCBC;
 
   // Execute the function.
+  GuestEntryScope entry(context);
   auto result = function->Call(thread_state, uint32_t(context->lr));
 
   context->lr = previous_lr;
@@ -1003,6 +1014,7 @@ bool Processor::ExecuteRaw(ThreadState* thread_state, uint32_t address) {
     return false;
   }
 
+  GuestEntryScope entry(thread_state->context());
   return function->Call(thread_state, 0xBCBCBCBC);
 }
 
