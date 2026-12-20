@@ -12,6 +12,7 @@
 #include "xenia/base/logging.h"
 #include "xenia/kernel/xobject.h"
 #include "xenia/kernel/xthread.h"
+#include "xenia/kernel/kernel_image_capture.h"
 
 namespace xe {
 namespace kernel {
@@ -287,6 +288,33 @@ X_STATUS ObjectTable::RemoveHandle(X_HANDLE handle) {
   }
 
   return X_STATUS_SUCCESS;
+}
+
+bool ObjectTable::CaptureImage(KernelImage& image) {
+  auto guard = xe::global_critical_region::TryAcquire();
+  if (!guard.owns_lock()) return false;
+  KernelImage staged;
+  staged.guest_capacity = table_capacity_;
+  staged.host_capacity = host_table_capacity_;
+  staged.next_guest = last_free_entry_;
+  staged.next_host = last_free_host_entry_;
+  auto objects = GetAllObjects();
+  for (auto& ref : objects) {
+    ObjectImage entry;
+    if (!KernelImageCapture::Capture(*ref.get(), entry)) {
+      XELOGW("State: cannot capture object type {}", uint32_t(ref->type()));
+      return false;
+    }
+    for (auto handle : ref->handles()) {
+      auto* slot = LookupTableInLock(handle);
+      if (!slot || slot->object != ref.get() || slot->handle_ref_count <= 0)
+        return false;
+      entry.handles.push_back({handle, uint32_t(slot->handle_ref_count)});
+    }
+    staged.objects.push_back(std::move(entry));
+  }
+  image = std::move(staged);
+  return true;
 }
 
 std::vector<object_ref<XObject>> ObjectTable::GetAllObjects() {

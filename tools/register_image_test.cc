@@ -1,7 +1,9 @@
 // Run "write <file>" and "read <file>" in separate processes.
 #include "xenia/cpu/ppc/register_image.h"
 #include "xenia/kernel/thread_snapshot_io.h"
+#include "xenia/kernel/kernel_image.h"
 #include <sstream>
+#include "xenia/base/state_file.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +19,7 @@ static void Check(bool ok) {
 
 int main(int argc, char** argv) {
   Check(argc == 3);
+  const xe::state::Identity identity{1, 2, 3, 4};
   PPCContext ctx{};
   uint8_t memory[8]{};
   ctx.thread_id = 47;
@@ -37,23 +40,38 @@ int main(int argc, char** argv) {
     ctx.scratch = 42;
     ctx.preempt_requested = 1;
     auto bytes = RegisterImage::Capture(ctx, kAddress);
-    std::ofstream out(argv[2], std::ios::binary);
+    Check(xe::state::Replace(argv[2], identity,
+        [](std::ostream& old) { old << "old"; return true; }));
+    Check(xe::state::Replace(argv[2], identity, [&](std::ostream& out) {
     out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
     xe::kernel::ThreadRegisterSnapshot record{ctx.thread_id, bytes, {}};
     record.wait = xe::kernel::SingleWaitSnapshot{
         20, 0x30102000, 3, 1, 0x100000005ull, true, false, true};
-    Check(xe::kernel::WriteThreadRecords(out, {record}));
-    out.close();
-    Check(out.good());
+      return xe::kernel::WriteThreadRecords(out, {record});
+    }));
+    Check(!xe::state::Replace(argv[2], identity,
+        [](std::ostream& bad) { bad << "partial"; return false; }));
     return 0;
   }
   Check(std::string_view(argv[1]) == "read");
   RegisterImage::Bytes bytes{};
-  std::ifstream in(argv[2], std::ios::binary);
+  std::ifstream in;
+  Check(!xe::state::Open(argv[2], {9, 2, 3, 4}, in));
+  Check(!xe::state::Open(argv[2], {1, 2, 4, 4}, in));
+  Check(!xe::state::Open(argv[2], {1, 4, 3, 4}, in));
+  Check(xe::state::Open(argv[2], identity, in));
   in.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
   std::vector<xe::kernel::ThreadRegisterSnapshot> restored;
   Check(xe::kernel::ReadThreadRecords(in, restored));
   Check(in.good() && in.peek() == EOF);
+  in.close();
+  {
+    std::fstream damaged(argv[2], std::ios::binary | std::ios::in | std::ios::out);
+    damaged.seekp(80);
+    damaged.put(char(0x55));
+  }
+  Check(!xe::state::Open(argv[2], identity, in));
+  std::puts("PASS: slot replacement, failed save rollback, identity and corruption checks");
   Check(restored.size() == 1 && restored[0].thread_id == 47);
   Check(restored[0].wait && restored[0].wait->remaining_ms == 0x100000005ull);
   Check(restored[0].wait->pulsed && !restored[0].wait->alertable &&
@@ -98,5 +116,28 @@ int main(int argc, char** argv) {
   Check(reinterpret_cast<uint8_t*>(&ctx.v[127])[15] == 0xa7);
   Check(ctx.virtual_membase == memory && !ctx.scratch && !ctx.preempt_requested);
   Check(bytes == RegisterImage::Capture(ctx, pc));
+  xe::kernel::KernelImage table;
+  table.guest_capacity = table.host_capacity = 16384;
+  table.next_guest = 41;
+  table.objects.push_back({2, 0x12340000, 0, 2, "Signal", "",
+                           {{0xf80000a0, 2}, {0x01000004, 1}}, {47, 53}, {0, 1}});
+  table.objects.push_back({3, 0x12350000, 0, 2, "", "game:/file",
+                           {{0xf8000000, 1}}, {}, {0xabcdef01, 3, 1, 1, 0, 1, 0}});
+  std::stringstream kernel;
+  Check(xe::kernel::WriteKernel(kernel, table));
+  xe::kernel::KernelImage output;
+  Check(xe::kernel::ReadKernel(kernel, output));
+  Check(output.objects.size() == 2 && output.objects[0].waiters[1] == 53 &&
+        output.objects[0].handles[0].references == 2 &&
+        output.objects[1].payload[0] == 0xabcdef01);
+  for (size_t n = 0; n < kernel.str().size(); ++n) {
+    std::istringstream cut(kernel.str().substr(0, n));
+    Check(!xe::kernel::ReadKernel(cut, output));
+    Check(output.objects.size() == 2);
+  }
+  table.objects[1].handles[0].value = 0xf80000a0;
+  std::ostringstream duplicate;
+  Check(!xe::kernel::WriteKernel(duplicate, table));
+  std::puts("PASS: object identity, handle aliases, queue order and truncation");
   std::puts("PASS: cross-process PowerPC registers, host isolation, invalid records");
 }

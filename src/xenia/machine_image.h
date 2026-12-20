@@ -1,0 +1,125 @@
+// Released under the BSD license. See LICENSE in the root for details.
+#pragma once
+#include <filesystem>
+#include <memory>
+#include <type_traits>
+#include <thread>
+
+#include "xenia/apu/audio_system.h"
+#include "xenia/base/clock.h"
+#include "xenia/base/state_file.h"
+#include "xenia/emulator.h"
+#include "xenia/gpu/command_processor.h"
+#include "xenia/kernel/guest_scheduler.h"
+#include "xenia/kernel/kernel_image.h"
+#include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/thread_snapshot_io.h"
+#include "xenia/kernel/user_module.h"
+#include "xenia/kernel/xam/profile_manager.h"
+#include "xenia/kernel/xam/xam_state.h"
+#include "xenia/memory.h"
+
+namespace xe::state {
+struct MachineImage {
+  uint64_t ticks = 0, system_time = 0;
+  std::vector<kernel::ThreadRegisterSnapshot> threads;
+  kernel::KernelImage objects;
+  apu::AudioSystem::AudioImage audio{};
+  gpu::CommandProcessor::GraphicsImage graphics{};
+
+  template <bool Read, class Stream>
+  bool Devices(Stream& stream) {
+    auto transfer = [&](auto& value) {
+      static_assert(std::is_trivially_copyable_v<std::remove_reference_t<decltype(value)>>);
+      if constexpr (Read)
+        stream.read(reinterpret_cast<char*>(&value), sizeof(value));
+      else
+        stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
+      return bool(stream);
+    };
+    auto array = [&](auto& items, uint32_t limit) {
+      if (items.size() > limit) return false;
+      uint32_t length = uint32_t(items.size());
+      if (!transfer(length) || length > limit) return false;
+      if constexpr (Read) items.resize(length);
+      if (!length) return true;
+      size_t bytes = length * sizeof(items[0]);
+      if constexpr (Read)
+        stream.read(reinterpret_cast<char*>(items.data()), bytes);
+      else
+        stream.write(reinterpret_cast<const char*>(items.data()), bytes);
+      return bool(stream);
+    };
+    if (!transfer(ticks) || !transfer(system_time)) return false;
+    for (auto& s : audio.slots) {
+      if (!transfer(s.occupied) || s.occupied > 1 || !transfer(s.callback) ||
+          !transfer(s.argument) || !transfer(s.wrapped) || !transfer(s.changed) ||
+          !transfer(s.remaining_us)) return false;
+    }
+    auto& g = graphics;
+    return transfer(audio.volumes) && transfer(g.registers) && transfer(g.gamma) &&
+           transfer(g.pwl) && transfer(g.component) && transfer(g.counter) &&
+           transfer(g.base) && transfer(g.size) && transfer(g.read) &&
+           transfer(g.write) && transfer(g.frequency) && transfer(g.writeback) &&
+           transfer(g.select) && transfer(g.mask) && transfer(g.vertex_address) &&
+           array(g.vertex, 65536) && array(g.pixel, 65536) &&
+           array(g.microengine, 65536) && array(g.edram, 128u << 20) &&
+           !g.edram.empty();
+  }
+
+  bool Read(std::istream& stream) {
+    return kernel::ReadThreadRecords(stream, threads) &&
+           kernel::ReadKernel(stream, objects) && Devices<true>(stream);
+  }
+};
+
+inline Identity CurrentIdentity(Emulator& machine) {
+  auto* kernel = machine.kernel_state();
+  auto module = kernel->GetExecutableModule();
+  auto* profile = kernel->xam_state()->profile_manager()->GetProfile(uint8_t(0));
+  return {machine.title_id(), module ? module->hash().value_or(0) : 0,
+          profile ? profile->xuid() : 0, 1};
+}
+
+// Called on the command processor worker at a primary buffer boundary.
+// Resume the machine before checksumming the file or committing the slot.
+inline bool CaptureToFile(Emulator& machine, gpu::CommandProcessor& cp,
+                          const std::filesystem::path& path) {
+  auto* kernel_state = machine.kernel_state();
+  auto id = CurrentIdentity(machine);
+  return Replace(path, id, [&](std::ostream& file) {
+    auto image = std::make_unique<MachineImage>();
+    bool attempted = false;
+    auto capture = [&](const std::vector<kernel::ThreadRegisterSnapshot>& threads) {
+      attempted = true;
+      image->ticks = Clock::QueryGuestTickCount();
+      image->system_time = Clock::QueryGuestSystemTime();
+      if (!machine.audio_system() || !machine.audio_system()->CaptureAudio(image->audio)) {
+        XELOGW("State: audio client is busy or unsupported");
+        return false;
+      }
+      if (!cp.CaptureGraphics(image->graphics)) {
+        XELOGW("State: graphics capture failed");
+        return false;
+      }
+      if (!kernel_state->object_table()->CaptureImage(image->objects)) {
+        XELOGW("State: kernel capture failed");
+        return false;
+      }
+      if (!kernel::WriteThreadRecords(file, threads) ||
+          !kernel::WriteKernel(file, image->objects) ||
+          !image->Devices<false>(file) || !machine.memory()->WriteSnapshot(file)) {
+        XELOGW("State: section write failed");
+        return false;
+      }
+      return true;
+    };
+    for (unsigned i = 0; i < 12 && !attempted; ++i) {
+      if (kernel_state->guest_scheduler()->CaptureGuestRegisters(
+              std::chrono::milliseconds(300), image->threads, capture)) return true;
+      if (!attempted) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    return false;
+  });
+}
+}  // namespace xe::state

@@ -20,6 +20,8 @@ namespace xe {
 namespace kernel {
 
 class XIOCompletion : public XObject {
+  friend class KernelImageCapture;
+
  public:
   static const XObject::Type kObjectType = XObject::Type::IOCompletion;
 

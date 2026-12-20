@@ -379,6 +379,8 @@ struct FiberReentryException {
 #endif
 
 class XThread : public XObject, public cpu::Thread {
+  friend class KernelImageCapture;
+
  public:
   static const XObject::Type kObjectType = XObject::Type::Thread;
 

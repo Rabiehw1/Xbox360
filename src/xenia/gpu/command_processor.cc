@@ -8,6 +8,7 @@
  */
 
 #include "xenia/gpu/command_processor.h"
+#include "xenia/gpu/shader.h"
 
 #include <algorithm>
 #include <chrono>
@@ -574,6 +575,12 @@ bool CommandProcessor::CaptureGraphics(GraphicsImage& out) {
   out.writeback = read_ptr_writeback_ptr_;
   out.select = bin_select_;
   out.mask = bin_mask_;
+  out.vertex_address = active_vertex_shader_ucode_address_;
+  out.microengine = me_bin_;
+  out.vertex.clear();
+  out.pixel.clear();
+  if (active_vertex_shader_) out.vertex = active_vertex_shader_->ucode_data();
+  if (active_pixel_shader_) out.pixel = active_pixel_shader_->ucode_data();
   return true;
 }
 

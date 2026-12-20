@@ -327,9 +327,12 @@ bool GuestScheduler::CaptureGuestRegisters(
     const std::function<bool(const std::vector<ThreadRegisterSnapshot>&)>& visit) {
   std::vector<ThreadRegisterSnapshot> staged;
   bool captured = WithDispatchStopped(timeout, [&] {
+    auto global = xe::global_critical_region::TryAcquire();
+    if (!global.owns_lock()) return false;
     SnapshotGate::Stop stop;
     if (!stop) return false;
     auto threads = kernel_state_->RetainRegisteredThreads();
+    global.unlock();
     staged.reserve(threads.size());
     size_t blocked = 0, missing_pc = 0, inactive = 0, waits = 0;
     const uint64_t now = Clock::QueryHostUptimeMillis();
