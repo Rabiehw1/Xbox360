@@ -467,7 +467,8 @@ DECLARE_XBOXKRNL_EXPORT2(KeQueryPerformanceFrequency, kThreading, kImplemented,
 
 uint32_t KeDelayExecutionThread(uint32_t processor_mode, uint32_t alertable,
                                 uint64_t* interval_ptr,
-                                cpu::ppc::PPCContext* ctx) {
+                                cpu::ppc::PPCContext* ctx,
+                                uint32_t resume_pc) {
   XThread* thread = XThread::GetCurrentThread();
 
   xeProcessKernelApcs(ctx);
@@ -477,7 +478,8 @@ uint32_t KeDelayExecutionThread(uint32_t processor_mode, uint32_t alertable,
       return stat;
     }
   }
-  X_STATUS result = thread->Delay(processor_mode, alertable, *interval_ptr);
+  X_STATUS result = thread->Delay(processor_mode, alertable, *interval_ptr,
+                                  resume_pc);
   // One queued as the delay ended runs on the way out.
   xeProcessKernelApcs(ctx);
 
@@ -496,7 +498,8 @@ dword_result_t KeDelayExecutionThread_entry(dword_t processor_mode,
   // The kernel reads the interval unconditionally, so a null one faults on the
   // console. Yield rather than crash the host.
   uint64_t interval = interval_ptr ? static_cast<uint64_t>(*interval_ptr) : 0u;
-  return KeDelayExecutionThread(processor_mode, alertable, &interval, context);
+  return KeDelayExecutionThread(processor_mode, alertable, &interval, context,
+                                uint32_t(context->lr));
 }
 DECLARE_XBOXKRNL_EXPORT3(KeDelayExecutionThread, kThreading, kImplemented,
                          kBlocking, kHighFrequency);

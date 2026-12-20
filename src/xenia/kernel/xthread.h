@@ -184,12 +184,9 @@ struct X_KPCR {
   uint8_t unk_20[0x10];                  // 0x20
   xe::be<uint64_t> pcr_ptr;              // 0x30
 
-  // this seems to be just garbage data? we can stash a pointer to context here
-  // as a hack for now
-  union {
-    uint8_t unk_38[8];    // 0x38
-    uint64_t host_stash;  // 0x38
-  };
+  // Guest RAM must remain portable between processes. The active PPC
+  // context belongs to ThreadState and is never stored in this padding.
+  uint8_t unk_38[8];  // 0x38
   uint8_t unk_40[28];                      // 0x40
   xe::be<uint32_t> unk_stack_5c;           // 0x5C
   uint8_t unk_60[12];                      // 0x60
@@ -519,7 +516,7 @@ class XThread : public XObject, public cpu::Thread {
   X_STATUS Resume(uint32_t* out_suspend_count = nullptr);
   X_STATUS Suspend(uint32_t* out_suspend_count = nullptr);
   X_STATUS Delay(uint32_t processor_mode, uint32_t alertable,
-                 uint64_t interval);
+                 uint64_t interval, uint32_t resume_pc = 0);
 
   xe::threading::Thread* thread() { return thread_.get(); }
 

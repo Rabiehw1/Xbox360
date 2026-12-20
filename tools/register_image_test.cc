@@ -1,5 +1,7 @@
 // Run "write <file>" and "read <file>" in separate processes.
 #include "xenia/cpu/ppc/register_image.h"
+#include "xenia/kernel/thread_snapshot_io.h"
+#include <sstream>
 
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +39,10 @@ int main(int argc, char** argv) {
     auto bytes = RegisterImage::Capture(ctx, kAddress);
     std::ofstream out(argv[2], std::ios::binary);
     out.write(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    xe::kernel::ThreadRegisterSnapshot record{ctx.thread_id, bytes, {}};
+    record.wait = xe::kernel::SingleWaitSnapshot{
+        20, 0x30102000, 3, 1, 0x100000005ull, true, false, true};
+    Check(xe::kernel::WriteThreadRecords(out, {record}));
     out.close();
     Check(out.good());
     return 0;
@@ -45,7 +51,32 @@ int main(int argc, char** argv) {
   RegisterImage::Bytes bytes{};
   std::ifstream in(argv[2], std::ios::binary);
   in.read(reinterpret_cast<char*>(bytes.data()), bytes.size());
+  std::vector<xe::kernel::ThreadRegisterSnapshot> restored;
+  Check(xe::kernel::ReadThreadRecords(in, restored));
   Check(in.good() && in.peek() == EOF);
+  Check(restored.size() == 1 && restored[0].thread_id == 47);
+  Check(restored[0].wait && restored[0].wait->remaining_ms == 0x100000005ull);
+  Check(restored[0].wait->pulsed && !restored[0].wait->alertable &&
+        restored[0].wait->handle == 20 && restored[0].registers == bytes);
+  std::ostringstream invalid;
+  Check(!xe::kernel::WriteThreadRecords(invalid, {restored[0], restored[0]}));
+  std::istringstream short_input(invalid.str());
+  Check(!xe::kernel::ReadThreadRecords(short_input, restored));
+  Check(restored.size() == 1 && restored[0].thread_id == 47);
+  auto delayed = restored.front();
+  delayed.wait = xe::kernel::SingleWaitSnapshot{0, 0, 0, 1, 325, true, true,
+                                                false, true};
+  std::stringstream delay_stream;
+  Check(xe::kernel::WriteThreadRecords(delay_stream, {delayed}));
+  Check(xe::kernel::ReadThreadRecords(delay_stream, restored));
+  Check(restored.front().wait && restored.front().wait->delay &&
+        restored.front().wait->remaining_ms == 325 && restored.front().wait->alertable);
+  delayed.wait->handle = 4;
+  Check(!xe::kernel::WriteThreadRecords(delay_stream, {delayed}));
+  auto conflict = delay_stream.str();
+  conflict[12] |= 1;
+  std::istringstream malformed(conflict);
+  Check(!xe::kernel::ReadThreadRecords(malformed, restored));
   uint32_t pc = 0;
   for (size_t i = 0; i < bytes.size(); ++i) {
     Check(!RegisterImage::Restore(std::span(bytes).first(i), ctx, pc));

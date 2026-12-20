@@ -357,9 +357,13 @@ bool GuestScheduler::CaptureGuestRegisters(
       std::optional<SingleWaitSnapshot> pending;
       if (links.blocked) {
         auto* target = thread->cooperative_wait_object();
-        if (!links.wait_resume_pc || !links.object_wait || !target ||
-            links.wait_handle_count != 1 || !links.wait_interruptible ||
-            links.wait_kind != uint8_t(XThread::CooperativeWaitKind::kSingle)) {
+        const bool delay =
+            links.wait_kind == uint8_t(XThread::CooperativeWaitKind::kDelay) &&
+            !links.wait_handle_count && links.wait_deadline_ms;
+        if (!links.wait_resume_pc || !links.wait_interruptible ||
+            (!delay && (!links.object_wait || !target ||
+                        links.wait_handle_count != 1 ||
+                        links.wait_kind != uint8_t(XThread::CooperativeWaitKind::kSingle)))) {
           XELOGD("CPU snapshot: waiting thread {:08X}, wait kind {}, handles {}, interruptible {}, direct {}",
                  thread->thread_id(), unsigned(links.wait_kind),
                  unsigned(links.wait_handle_count), links.wait_interruptible,
@@ -370,10 +374,12 @@ bool GuestScheduler::CaptureGuestRegisters(
         pc = links.wait_resume_pc;
         uint64_t deadline = links.wait_deadline_ms;
         pending = SingleWaitSnapshot{
-            links.wait_handles[0], target->guest_object(), links.wait_reason,
+            delay ? 0u : links.wait_handles[0], delay ? 0u : target->guest_object(),
+            delay ? 0u : links.wait_reason,
             links.wait_mode, deadline > now ? deadline - now : 0,
             deadline != 0, links.wait_alertable,
-            links.wait_entry_pulse != target->cooperative_pulse_epoch()};
+            !delay && links.wait_entry_pulse != target->cooperative_pulse_epoch(),
+            delay};
         ++waits;
       }
       if (!pc || (pc & 3) || pc == 0xBCBCBCBC) {

@@ -16,6 +16,8 @@ struct SingleWaitSnapshot {
   bool timed;
   bool alertable;
   bool pulsed;
+  // A delay has no dispatcher object. remaining_ms is already host-scaled.
+  bool delay = false;
 };
 
 struct ThreadRegisterSnapshot {
