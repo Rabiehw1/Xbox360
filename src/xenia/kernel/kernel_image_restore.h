@@ -43,7 +43,7 @@ class KernelImageRestore {
       case Type::NotifyListener: return new XNotifyListener(&state_);
       case Type::Timer: return new XTimer(&state_, host);
       case Type::File: {
-        if (p.size() < 7 || p[6] || entry.path.empty() ||
+        if (p.size() < 8 || entry.path.empty() ||
             entry.path.find("..") != std::string::npos) return nullptr;
         auto* source = state_.file_system()->ResolvePath(entry.path);
         vfs::File* file = nullptr;
@@ -223,11 +223,14 @@ class KernelImageRestore {
         return m.free_signal_ && fill(m.waiters_);
       }
       case Type::File: {
-        if (p.size() < 8 || p.size() % 2 || p[6]) return false;
+        if (p.size() < 8 || p.size() % 2) return false;
         auto& f = static_cast<XFile&>(object);
         if (entry.path != f.entry()->absolute_path() || f.file_access() != p[2])
           return false;
         f.set_position(uint64_t(p[0]) | (uint64_t(p[1]) << 32));
+        f.find_index_ = p[6];
+        f.find_pattern_ = entry.search_pattern;
+        if (!f.find_pattern_.empty()) f.find_engine_.SetRule(f.find_pattern_);
         if (p[7]) f.async_event_->Set();
         else f.async_event_->Reset();
         f.completion_ports_.clear();
@@ -261,12 +264,22 @@ class KernelImageRestore {
         return true;
       }
       case Type::Timer: {
-        if (p.size() != 11 || p[0] > 1 || p[4] || p[6] || p[9]) return false;
+        if (p.size() != 11 || p[0] > 1 || (p[2] && p[6] && !p[10]) ||
+            (p[10] && !p[9])) return false;
         auto& timer = static_cast<XTimer&>(object);
         if (!timer.timer_) timer.Initialize(p[0]);
         if (timer.timer_type_ != p[0]) return false;
-        if (p[2] && XFAILED(timer.SetTimer(
-            -int64_t(p[3]) * 10000, p[5], 0, 0, false, p[8]))) return false;
+        const uint64_t ms = (uint64_t(p[4]) << 32) | p[3];
+        if (ms > INT64_MAX / 10000 ||
+            (p[9] && state_.memory()->QueryRangeAccess(p[9], XAPC::kSize) ==
+                         memory::PageAccess::kNoAccess)) return false;
+        timer.apc_ptr_ = p[9];
+        if (p[10]) {
+          timer.apc_thread_ = state_.GetThreadByID(p[10]);
+          if (!timer.apc_thread_) return false;
+        }
+        if (p[2] && XFAILED(timer.Arm(-int64_t(ms) * 10000, p[5], p[6], p[7],
+                                      p[8], true))) return false;
         if (p[1]) timer.signal_->Set();
         else timer.signal_->Reset();
         return true;

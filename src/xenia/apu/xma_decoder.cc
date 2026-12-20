@@ -251,6 +251,44 @@ int XmaDecoder::GetContextId(uint32_t guest_ptr) {
   return (guest_ptr - context_data_first_ptr_) >> 6;
 }
 
+bool XmaDecoder::CaptureImage(XmaImage& image) {
+  static_assert(XmaRegisterFile::kRegisterCount == 16384);
+  image.decoder = contexts_[0]->DecoderId();
+  std::copy_n(register_file_.values, image.registers.size(), image.registers.data());
+  image.frames.clear();
+  for (uint32_t i = 0; i < kContextCount; ++i) {
+    auto& c = *contexts_[i];
+    if (!c.is_allocated()) continue;
+    auto& frame = image.frames.emplace_back();
+    frame.index = i;
+    frame.enabled = c.is_enabled();
+    c.CaptureFrame(frame);
+  }
+  return image.decoder != 0;
+}
+
+bool XmaDecoder::RestoreImage(const XmaImage& image) {
+  if (image.decoder != contexts_[0]->DecoderId() ||
+      image.registers[XmaRegister::ContextArrayAddress] != context_array_ptr() ||
+      image.frames.size() > kContextCount) return false;
+  auto& bitmap = context_bitmap_.data();
+  if (bitmap.size() * 64 != kContextCount) return false;
+  bool wake = false;
+  for (const auto& frame : image.frames) {
+    const uint32_t i = frame.index;
+    if (i >= kContextCount || frame.enabled > 1 || contexts_[i]->is_allocated() ||
+        !contexts_[i]->RestoreFrame(frame)) return false;
+    // BitMap::Acquire numbers free entries from the high bit down.
+    bitmap[i / 64] &= ~(uint64_t(1) << (63 - (i & 63)));
+    contexts_[i]->set_is_allocated(true);
+    contexts_[i]->set_is_enabled(frame.enabled != 0);
+    wake |= frame.enabled != 0;
+  }
+  std::copy(image.registers.begin(), image.registers.end(), register_file_.values);
+  if (wake) SignalWork();
+  return true;
+}
+
 uint32_t XmaDecoder::AllocateContext() {
   size_t index = context_bitmap_.Acquire();
   if (index == -1) {

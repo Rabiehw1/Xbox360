@@ -15,6 +15,7 @@
 #include <mutex>
 #include <queue>
 
+#include "xenia/apu/xma_image.h"
 #include "xenia/memory.h"
 #include "xenia/xbox.h"
 
@@ -196,6 +197,9 @@ class XmaContext {
     return 0;
   };
   virtual bool Work() { return false; };
+  virtual uint32_t DecoderId() const { return 0; }
+  virtual void CaptureFrame(XmaFrameImage& frame) const {}
+  virtual bool RestoreFrame(const XmaFrameImage& frame) { return false; }
 
   virtual void Enable() {};
   virtual bool Block(bool poll) {

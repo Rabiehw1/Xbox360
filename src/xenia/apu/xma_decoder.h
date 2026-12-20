@@ -40,6 +40,9 @@ class XmaDecoder {
     return register_file_[XmaRegister::ContextArrayAddress];
   }
 
+  // Called at the machine snapshot barrier with the decoder idle.
+  bool CaptureImage(XmaImage& image);
+  bool RestoreImage(const XmaImage& image);
   uint32_t AllocateContext();
   void ReleaseContext(uint32_t guest_ptr);
   bool BlockOnContext(uint32_t guest_ptr, bool poll);

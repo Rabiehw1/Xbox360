@@ -84,7 +84,10 @@ class KernelImageCapture {
       case Type::File: {
         auto& f = static_cast<XFile&>(object);
         std::unique_lock guard(f.completion_port_lock_, std::try_to_lock);
-        if (!guard || !f.file() || !f.entry()) return false;
+        std::unique_lock file_lock(f.file_lock_, std::try_to_lock);
+        if (!guard || !file_lock || !f.file() || !f.entry() ||
+            f.find_index_ > UINT32_MAX) return false;
+        dest.search_pattern = f.find_pattern_;
         dest.path = f.entry()->absolute_path();
         const uint64_t pos = f.position();
         data = {uint32_t(pos), uint32_t(pos >> 32), f.file_access(),

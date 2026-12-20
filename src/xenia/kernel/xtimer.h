@@ -51,6 +51,8 @@ class XTimer : public XObject {
  private:
   // Callers must cancel the host timer first.
   void RemoveApc();
+  X_STATUS Arm(int64_t due_time, uint32_t period_ms, uint32_t routine,
+               uint32_t routine_arg, uint32_t dpc, bool restoring);
 
   std::unique_ptr<xe::threading::Timer> timer_;
   // Set by the expiry callback, so a waiter it wakes finds it signaled.

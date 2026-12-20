@@ -93,12 +93,22 @@ void XTimer::CancelAll() {
 X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
                           uint32_t routine, uint32_t routine_arg, bool resume,
                           uint32_t dpc) {
+  const X_STATUS result = Arm(due_time, period_ms, routine, routine_arg, dpc, false);
+  if (resume && result != X_STATUS_NO_MEMORY) {
+    XThread::SetLastError(X_ERROR_NOT_SUPPORTED);
+    return X_STATUS_TIMER_RESUME_IGNORED;
+  }
+  return result;
+}
+
+X_STATUS XTimer::Arm(int64_t due_time, uint32_t period_ms, uint32_t routine,
+                     uint32_t routine_arg, uint32_t dpc, bool restoring) {
   using xe::chrono::WinSystemClock;
   using xe::chrono::XSystemClock;
 
   std::lock_guard<std::mutex> lock(timer_lock_);
 
-  period_ms = Clock::ScaleGuestDurationMillis(period_ms);
+  if (!restoring) period_ms = Clock::ScaleGuestDurationMillis(period_ms);
   // The console expires timers only on its 1 ms clock tick and counts a
   // relative due time from the last tick. An expiry rounds up to a tick and one
   // already due at the last tick fires at once.
@@ -117,6 +127,10 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
 
   // Clamp past times before the host timers convert them.
   auto now_wsc = WinSystemClock::now();
+  if (restoring) {
+    // The snapshot records remaining host time, after guest clock scaling.
+    due_tp = now_wsc + std::chrono::milliseconds(-due_time / 10000);
+  }
   if (due_tp < now_wsc) {
     due_tp = now_wsc;
   }
@@ -124,7 +138,7 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
   // The previous expiry must not be able to queue the APC while it is reused.
   timer_->Cancel();
   expiry_ms_.store(0);
-  RemoveApc();
+  if (!restoring) RemoveApc();
   // KeSetTimer clears the signal state.
   signal_->Reset();
 
@@ -132,7 +146,7 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
   // Capture values by value to avoid racing with a future SetTimer() call.
   XThread* cb_thread = nullptr;
   uint32_t cb_apc = 0;
-  if (routine) {
+  if (routine && !restoring) {
     if (!apc_ptr_) {
       apc_ptr_ = memory()->SystemHeapAlloc(XAPC::kSize);
       if (!apc_ptr_) {
@@ -144,6 +158,8 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
                                 apc_thread_->guest_object(),
                                 XAPC::kOwnedKernelRoutine, 0, routine, 1,
                                 routine_arg);
+  }
+  if (routine) {
     cb_thread = apc_thread_.get();
     cb_apc = apc_ptr_;
   }
@@ -201,10 +217,6 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
   }
 
   if (!result) expiry_ms_.store(0);
-  if (resume) {
-    XThread::SetLastError(X_ERROR_NOT_SUPPORTED);
-    return X_STATUS_TIMER_RESUME_IGNORED;
-  }
 
   return result ? X_STATUS_SUCCESS : X_STATUS_UNSUCCESSFUL;
 }

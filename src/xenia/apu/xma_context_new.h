@@ -81,6 +81,30 @@ struct kNextFrame {
 static constexpr int kIdToSampleRate[4] = {24000, 32000, 44100, 48000};
 
 class XmaContextNew : public XmaContext {
+  uint32_t DecoderId() const override { return 1; }
+  void CaptureFrame(XmaFrameImage& frame) const override {
+    frame.fields = {current_frame_remaining_subframes_, current_frame_end_block_,
+                    frame_skipped_, advance_.pending_, advance_.loop_jump_,
+                    advance_.ends_pass_, advance_.offset_, advance_.buffers_consumed_,
+                    uint32_t(decode_stop_), held_offset_, held_subframe_, held_buffer_};
+    if (current_frame_remaining_subframes_) frame.pcm = raw_frame_;
+  }
+  bool RestoreFrame(const XmaFrameImage& frame) override {
+    const auto& f = frame.fields;
+    if (f[0] > f[1] || f[1] > 8 || f[7] > 2 ||
+        f[8] > uint32_t(kDecodeStop::kParserError) || f[11] > 1) return false;
+    current_frame_remaining_subframes_ = uint8_t(f[0]);
+    current_frame_end_block_ = uint8_t(f[1]);
+    frame_skipped_ = f[2] != 0;
+    advance_ = {f[3] != 0, f[4] != 0, f[5] != 0, f[6], f[7]};
+    decode_stop_ = kDecodeStop(f[8]);
+    held_offset_ = f[9];
+    held_subframe_ = f[10];
+    held_buffer_ = f[11];
+    raw_frame_ = frame.pcm;
+    return true;
+  }
+
  public:
   static constexpr uint32_t kBitsPerPacketHeader = 32;
   static constexpr uint32_t kMaxFrameSizeinBits = 0x4000 - kBitsPerPacketHeader;
