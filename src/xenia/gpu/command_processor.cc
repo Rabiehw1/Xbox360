@@ -590,9 +590,10 @@ bool CommandProcessor::RestoreGraphicsAtBoot(const GraphicsImage& image) {
   constexpr uint32_t limit = 1u << 29;
   if (!kernel::XThread::IsInThread(worker_thread_.get()) ||
       !image.size || image.size > limit || (image.size & (image.size - 1)) ||
-      (image.base & 3) || image.base > limit - image.size ||
+      // Vd passes a guest alias. TranslatePhysical masks the high bits.
+      (image.base & 3) || (image.base & (limit - 1)) > limit - image.size ||
       image.read >= image.size / 4 || image.write >= image.size / 4 ||
-      image.writeback > limit - 4 || (image.writeback & 3) ||
+      (image.writeback & 3) ||
       image.component > 2 || !UploadEdram(image.edram)) return false;
   auto load = [&](xenos::ShaderType type, const std::vector<uint32_t>& words) -> Shader* {
     if (words.empty()) return nullptr;

@@ -9,7 +9,9 @@
 #include "xenia/base/clock.h"
 #include "xenia/base/state_file.h"
 #include "xenia/emulator.h"
+#include "xenia/gpu/edram_image.h"
 #include "xenia/gpu/command_processor.h"
+#include "xenia/gpu/graphics_system.h"
 #include "xenia/kernel/guest_scheduler.h"
 #include "xenia/kernel/kernel_image.h"
 #include "xenia/kernel/kernel_image_restore.h"
@@ -29,7 +31,7 @@ struct MachineImage {
   gpu::CommandProcessor::GraphicsImage graphics{};
 
   template <bool Read, class Stream>
-  bool Devices(Stream& stream) {
+  bool Devices(Stream& stream, uint32_t layout = 0) {
     auto transfer = [&](auto& value) {
       static_assert(std::is_trivially_copyable_v<std::remove_reference_t<decltype(value)>>);
       if constexpr (Read)
@@ -38,10 +40,11 @@ struct MachineImage {
         stream.write(reinterpret_cast<const char*>(&value), sizeof(value));
       return bool(stream);
     };
-    auto array = [&](auto& items, uint32_t limit) {
+    auto array = [&](auto& items, uint32_t limit, bool exact = false) {
       if (items.size() > limit) return false;
       uint32_t length = uint32_t(items.size());
-      if (!transfer(length) || length > limit) return false;
+      if (!transfer(length) || length > limit || (exact && length != limit))
+        return false;
       if constexpr (Read) items.resize(length);
       if (!length) return true;
       size_t bytes = length * sizeof(items[0]);
@@ -65,13 +68,13 @@ struct MachineImage {
            transfer(g.select) && transfer(g.mask) && transfer(g.vertex_address) &&
            transfer(g.interrupt) && transfer(g.interrupt_data) &&
            array(g.vertex, 65536) && array(g.pixel, 65536) &&
-           array(g.microengine, 65536) && array(g.edram, 128u << 20) &&
+           array(g.microengine, 65536) && array(g.edram, gpu::checkpoint::Bytes(layout), true) &&
            !g.edram.empty();
   }
 
-  bool Read(std::istream& stream) {
+  bool Read(std::istream& stream, uint32_t layout) {
     return kernel::ReadThreadRecords(stream, threads) &&
-           kernel::ReadKernel(stream, objects) && Devices<true>(stream);
+           kernel::ReadKernel(stream, objects) && Devices<true>(stream, layout);
   }
 };
 
@@ -79,8 +82,11 @@ inline Identity CurrentIdentity(Emulator& machine) {
   auto* kernel = machine.kernel_state();
   auto module = kernel->GetExecutableModule();
   auto* profile = kernel->xam_state()->profile_manager()->GetProfile(uint8_t(0));
+  auto* gpu = machine.graphics_system();
+  auto* cp = gpu ? gpu->command_processor() : nullptr;
+  const auto layout = cp ? cp->CheckpointLayout() : 0u;
   return {machine.title_id(), module ? module->hash().value_or(0) : 0,
-          profile ? profile->xuid() : 0, 2};
+          profile ? profile->xuid() : 0, (uint64_t(layout) << 32) | 3u};
 }
 
 // Called on the command processor worker at a primary buffer boundary.
@@ -110,7 +116,7 @@ inline bool CaptureToFile(Emulator& machine, gpu::CommandProcessor& cp,
       }
       if (!kernel::WriteThreadRecords(file, threads) ||
           !kernel::WriteKernel(file, image->objects) ||
-          !image->Devices<false>(file) || !machine.memory()->WriteSnapshot(file)) {
+          !image->Devices<false>(file, uint32_t(id.version >> 32)) || !machine.memory()->WriteSnapshot(file)) {
         XELOGW("State: section write failed");
         return false;
       }
@@ -131,7 +137,7 @@ inline bool RestoreBeforeDispatch(Emulator& machine, gpu::CommandProcessor& cp,
                                   const std::filesystem::path& path) {
   std::ifstream file;
   auto image = std::make_unique<MachineImage>();
-  if (!Open(path, CurrentIdentity(machine), file) || !image->Read(file)) {
+  if (!Open(path, CurrentIdentity(machine), file) || !image->Read(file, cp.CheckpointLayout())) {
     XELOGW("State: invalid or mismatched machine image");
     return false;
   }

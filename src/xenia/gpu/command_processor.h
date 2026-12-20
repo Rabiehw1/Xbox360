@@ -171,6 +171,8 @@ class CommandProcessor {
   // Invoke only on the GPU worker, between primary buffers.
   bool CaptureGraphics(GraphicsImage& out);
   bool RestoreGraphicsAtBoot(const GraphicsImage& image);
+  // Stable for the life of a renderer. 0 denotes no checkpoint support.
+  virtual uint32_t CheckpointLayout() const { return 0; }
   virtual bool UploadEdram(const std::vector<uint8_t>& data) { return false; }
   virtual bool CaptureEdram(std::vector<uint8_t>& out) { return false; }
   virtual bool DumpEdramSnapshotToFile(const std::filesystem::path& path) {

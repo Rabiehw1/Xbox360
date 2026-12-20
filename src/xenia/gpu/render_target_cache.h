@@ -201,6 +201,16 @@ class RenderTargetCache {
   void InitializeTraceCompleteDownloads();
   // Writes the trace EDRAM readback to a raw file.
   bool WriteEdramSnapshotToFile(const std::filesystem::path& path);
+  // Unlike a trace, a checkpoint stores all scaled samples. The dump
+  // shader expands mixed native surfaces to this same tile layout.
+  size_t CheckpointBytes() const {
+    return size_t(edram_size_bytes()) * draw_resolution_scale_x() *
+           draw_resolution_scale_y();
+  }
+  bool BeginEdramCapture() {
+    DumpAllRenderTargetsToEdram();
+    return BeginEdramSnapshotReadback();
+  }
   bool FinishEdramCapture(std::vector<uint8_t>& out, bool ready);
 
  protected:

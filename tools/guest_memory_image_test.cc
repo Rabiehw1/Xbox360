@@ -1,6 +1,7 @@
 // Run in two Windows processes with "write <path>", then "read <path>".
 #include "xenia/base/guest_memory_image_win.h"
 #include "xenia/base/guest_page_image.h"
+#include "xenia/gpu/edram_image.h"
 #include <windows.h>
 
 #include <cstdio>
@@ -19,6 +20,27 @@ static void Check(bool ok) {
 int main(int argc, char** argv) {
   using namespace xe::memory;
   Check(argc == 3);
+  using namespace xe::gpu::checkpoint;
+  static_assert(Bytes(Layout(2048, 1, 1)) == 10u << 20);
+  static_assert(Bytes(Layout(8192, 2, 2)) == 160u << 20);
+  static_assert(Layout(2048, 2, 1) != Layout(2048, 1, 2));
+  static_assert(!Layout(0, 1, 1) && !Layout(2048, 8, 1) && !Bytes(~0u));
+  for (uint32_t sx : {1u, 2u, 4u}) {
+    for (uint32_t sy : {1u, 2u, 3u}) {
+      const uint32_t w = 80 * sx, h = 16 * sy;
+      std::vector<uint32_t> tiled(w * h * 6), linear(tiled.size());
+      for (uint32_t i = 0; i < tiled.size(); ++i) tiled[i] = i;
+      Untile(reinterpret_cast<const uint8_t*>(tiled.data()),
+             reinterpret_cast<uint8_t*>(linear.data()), 3, 2, w, h);
+      for (uint32_t y = 0; y < h * 2; ++y) {
+        for (uint32_t x = 0; x < w * 3; ++x) {
+          uint32_t tile = (y / h) * 3 + x / w;
+          Check(linear[y * w * 3 + x] == tile * w * h + (y % h) * w + x % w);
+        }
+      }
+    }
+  }
+  std::puts("PASS: native, scaled and asymmetric EDRAM sample layouts");
   std::vector<xe::PageEntry> pages(5);
   pages[0].initialized = 1;
   for (size_t i = 1; i < 4; ++i) {
