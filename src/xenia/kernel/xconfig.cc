@@ -29,6 +29,10 @@
 // (per-game) config system. This class is only a guest-facing facade: reads
 // translate cvars/constants into the guest XConfig byte format, and guest
 // writes are persisted as per-game overrides.
+DEFINE_uint32(tv_diagonal_cm, 0,
+              "Physical TV diagonal in centimeters. 0 means unknown.",
+              "Video");
+
 DEFINE_int32(user_language, 1,
              "User language ID.\n"
              "  1=en  2=ja  3=de  4=fr  5=es  6=it  7=ko  8=zh\n"
@@ -240,6 +244,9 @@ uint16_t BuildSetting(X_CONFIG_CATEGORY category, uint16_t setting,
       break;
     case XCONFIG_CONSOLE_CATEGORY:
       switch (setting) {
+        case XCONFIG_CONSOLE_TV_DIAGONAL_SIZE_IN_CM:
+          xe::store_and_swap<uint32_t>(out, cvars::tv_diagonal_cm);
+          return 4;
         case XCONFIG_CONSOLE_SCREEN_SAVER:
           xe::store_and_swap<int16_t>(out, X_SCREENSAVER::ScreensaverOff);
           return 2;

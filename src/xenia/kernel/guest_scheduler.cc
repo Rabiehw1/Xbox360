@@ -2337,7 +2337,8 @@ void GuestScheduler::WatchdogLoop() {
     // Only meaningful once something has been dispatched, so a title still
     // loading is not reported.
     uint32_t frame = xe::logging::GetFrameNumber();
-    if (dispatch_barrier_.requested() || frame != last_frame_number_ ||
+    if (menu_paused_.load() || dispatch_barrier_.requested() ||
+        frame != last_frame_number_ ||
         !dispatched_any_.load()) {
       last_frame_number_ = frame;
       no_progress_ticks_ = 0;

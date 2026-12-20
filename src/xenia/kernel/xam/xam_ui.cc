@@ -909,6 +909,10 @@ dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
           "0x{:016X}.",
           static_cast<uint64_t>(offer_id));
       break;
+    case X_MARKETPLACE_ENTRYPOINT::PrepaidCode:
+      desc = "Redeeming a code requires Xbox Marketplace. "
+             "Waternoose cannot redeem codes.";
+      break;
     case X_MARKETPLACE_ENTRYPOINT::ForcedNameChangeV1:
       // Used by XamShowForcedNameChangeUI v1888
       desc = fmt::format("Changing gamertag currently not implemented.");
@@ -933,9 +937,10 @@ dword_result_t XamShowMarketplaceUIEx_entry(dword_t user_index, dword_t ui_type,
       break;
   }
 
-  desc +=
-      "\nNote that since Xenia cannot access Xbox Marketplace, any DLC must be "
-      "installed manually using File -> Install Content.";
+  if (ui_type != X_MARKETPLACE_ENTRYPOINT::PrepaidCode) {
+    desc += "\nWaternoose cannot access Xbox Marketplace. "
+            "Install DLC manually using File -> Install Content.";
+  }
 
   switch (ui_type) {
     case X_MARKETPLACE_ENTRYPOINT::ContentList:

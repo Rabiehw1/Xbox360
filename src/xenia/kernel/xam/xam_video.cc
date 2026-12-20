@@ -9,6 +9,8 @@
 
 #include "xenia/kernel/util/shim_utils.h"
 #include "xenia/kernel/xam/xam_private.h"
+#include "xenia/kernel/kernel_state.h"
+#include "xenia/kernel/xconfig.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_video.h"
 
 DEFINE_bool(enable_3d_mode, false,
@@ -22,6 +24,14 @@ enum X_VIDEO_CAPABILITIES : uint32_t {
   X_VIDEO_ENABLE_STEREOSCOPIC_3D_MODE = 0x1,
   X_VIDEO_ENABLE_STEREOSCOPIC_720P_60HZ_MODE = 0x10
 };
+
+// The physical diagonal is independent of the render and output modes.
+// Return unknown when a display size has not been configured.
+dword_result_t XGetDisplaySize_entry() {
+  return kernel_state()->xconfig()->ReadSetting<uint32_t>(
+      XCONFIG_CONSOLE_CATEGORY, XCONFIG_CONSOLE_TV_DIAGONAL_SIZE_IN_CM);
+}
+DECLARE_XAM_EXPORT1(XGetDisplaySize, kVideo, kSketchy);
 
 void XGetVideoMode_entry(pointer_t<X_VIDEO_MODE> video_mode) {
   // TODO(benvanik): actually check to see if these are the same.
