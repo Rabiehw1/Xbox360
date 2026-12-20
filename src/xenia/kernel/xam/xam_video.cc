@@ -23,6 +23,13 @@ enum X_VIDEO_CAPABILITIES : uint32_t {
   X_VIDEO_ENABLE_STEREOSCOPIC_720P_60HZ_MODE = 0x10
 };
 
+dword_result_t XGetDisplaySize_entry(dword_t a, dword_t b, dword_t c, dword_t d) {
+  XELOGI("Display size call {:08X} {:08X} {:08X} {:08X}", uint32_t(a),
+         uint32_t(b), uint32_t(c), uint32_t(d));
+  return 0;
+}
+DECLARE_XAM_EXPORT1(XGetDisplaySize, kVideo, kSketchy);
+
 void XGetVideoMode_entry(pointer_t<X_VIDEO_MODE> video_mode) {
   // TODO(benvanik): actually check to see if these are the same.
   xboxkrnl::VdQueryVideoMode(video_mode, false);
