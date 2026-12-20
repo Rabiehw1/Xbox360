@@ -315,6 +315,7 @@ class EmulatorWindow {
   std::unique_ptr<wxTimer> compiling_shaders_hide_timer_;
   // Refreshes the frame rate in the title while a title runs.
   std::unique_ptr<wxTimer> frame_rate_timer_;
+  std::unique_ptr<wxTimer> tv_pause_timer_;
 
   ui::ImGuiPostProcessingDialog* postprocessing_dialog_ = nullptr;
   ui::ImGuiPerformanceDialog* performance_dialog_ = nullptr;

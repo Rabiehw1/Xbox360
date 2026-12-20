@@ -20,7 +20,9 @@
 #include "third_party/fmt/include/fmt/format.h"
 #include "third_party/imgui/imgui.h"
 #include "third_party/imgui/imgui_internal.h"
+#include "xenia/app/arcadia_tv.h"
 #include "xenia/app/game_menu_settings.h"
+#include "xenia/base/logging.h"
 #include "xenia/hid/input_system.h"
 #include "xenia/ui/imgui_drawer.h"
 
@@ -208,6 +210,10 @@ bool GameMenu::CancelPressed() const {
 }
 
 void GameMenu::OnDraw(ImGuiIO& io) {
+  // A later disconnect cannot back out of Settings or resume the game.
+  if (arcadia_tv::take_pause()) {
+    XELOGI("Helios: kept the game menu open after another disconnect");
+  }
   // A key held from before opening, or from typing, counts once it is up.
   if (ignore_cancel_frames_ > 0 && !ImGui::IsKeyDown(ImGuiKey_Escape) &&
       !ImGui::IsKeyDown(ImGuiKey_GamepadFaceRight)) {
