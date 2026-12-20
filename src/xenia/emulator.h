@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <future>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -489,6 +490,11 @@ class Emulator {
   // in a new process.
   static bool CanRelaunchInProcess();
 
+  // The menu checks availability without blocking a title launch.
+  void CheckpointAvailability(bool& save, bool& load);
+  bool checkpoint_busy() const { return checkpoint_busy_.load(); }
+  bool RequestCheckpoint(bool load, std::function<void(bool)> completion);
+
   // Stops the current title and returns the kernel to a fresh, idle state
   // (no title loaded). Must be called from a non-guest thread.
   void ResetTitle();
@@ -744,6 +750,10 @@ class Emulator {
   // Held across a launch and a whole relaunch so title teardown waits for a
   // launch to finish. Recursive, as a relaunch launches under it.
   std::recursive_mutex launch_mutex_;
+  std::atomic<bool> checkpoint_busy_{false};
+  std::future<void> checkpoint_job_;
+  std::filesystem::path checkpoint_to_restore_;
+  bool checkpoint_restored_ = false;
   // Relaunch requests so far, to drop one a newer request replaced while it
   // waited for the lock.
   std::atomic<uint64_t> relaunch_requests_{0};

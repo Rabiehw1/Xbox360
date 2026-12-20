@@ -142,12 +142,6 @@
 #include "xenia/gpu/command_processor.h"
 #include "xenia/gpu/graphics_system.h"
 #include "xenia/hid/input_system.h"
-#include "xenia/kernel/guest_scheduler.h"
-#include <sstream>
-#include "xenia/kernel/thread_snapshot_io.h"
-#include "xenia/machine_image.h"
-#include "xenia/memory.h"
-#include <future>
 #include "xenia/kernel/title_id_utils.h"
 #include "xenia/kernel/user_module.h"
 #include "xenia/kernel/xam/content_manager.h"
@@ -2065,6 +2059,7 @@ void EmulatorWindow::ToggleContextMenu(bool use_cursor_position) {
 }
 
 void EmulatorWindow::ToggleGameMenu() {
+  if (emulator_->checkpoint_busy()) return;
   if (game_menu_) {
     game_menu_->RequestClose();
     return;
@@ -2082,6 +2077,8 @@ void EmulatorWindow::ToggleGameMenu() {
   context.emulator = std::string(xe::product::kName);
   context.launched_by_arcadia = launched_by_arcadia_;
   context.can_change_disc = emulator_->UsesEmulatedDrive();
+  emulator_->CheckpointAvailability(context.can_save_state,
+                                    context.can_load_state);
   auto* menu = new GameMenu(
       imgui_drawer(), emulator_->input_system(), std::move(context),
       [this](GameMenuAction action) { OnGameMenuAction(action); },
@@ -2102,28 +2099,6 @@ void EmulatorWindow::PauseGuest() {
   kernel::KernelState* kernel_state = emulator_->kernel_state();
   if (!kernel_state || !paused_threads_.empty()) {
     return;
-  }
-  if (std::getenv("WATERNOOSE_TEST_IMAGE")) {
-    auto* cp = emulator_->graphics_system()->command_processor();
-    auto result = std::make_shared<std::promise<bool>>();
-    auto future = result->get_future();
-    cp->CallInThread([cp, result, kernel_state] {
-      auto& machine = *kernel_state->emulator();
-      auto id = xe::state::CurrentIdentity(machine);
-      const auto path = machine.storage_root() / "validation.wns";
-      bool ok = xe::state::CaptureToFile(machine, *cp, path);
-      if (ok) {
-        std::ofstream test(machine.storage_root() / "validation.identity",
-                           std::ios::binary);
-        test.write(reinterpret_cast<const char*>(&id), sizeof(id));
-        ok = bool(test);
-      }
-      XELOGI("State file capture={}", ok);
-      result->set_value(ok);
-    });
-    if (future.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
-      XELOGW("State capture timeout");
-    }
   }
   // The game's own suspend, counted per thread, so a thread the game
   // suspended stays suspended after the menu resumes it. Host threads (the
@@ -2152,6 +2127,24 @@ void EmulatorWindow::OnGameMenuAction(GameMenuAction action) {
   switch (action) {
     case GameMenuAction::kResume:
       break;
+    case GameMenuAction::kSaveState:
+    case GameMenuAction::kLoadState: {
+      const bool load = action == GameMenuAction::kLoadState;
+      auto done = [this, alive = library_fill_alive_, app = &app_context_,
+                   load](bool ok) {
+        if (!alive->load()) return;
+        app->CallInUIThreadDeferred([this, alive, load, ok] {
+          if (!alive->load() || !imgui_drawer()) return;
+          const char* message = ok ? (load ? "State loaded" : "State saved")
+                                   : (load ? "Could not load state"
+                                           : "Could not save state");
+          new ui::HostNotificationWindow(imgui_drawer(), message,
+              ok ? "Game checkpoint" : "See the Waternoose log for details.", 0);
+        });
+      };
+      if (!emulator_->RequestCheckpoint(load, done)) done(false);
+      break;
+    }
     case GameMenuAction::kScreenshot:
       TakeScreenshot();
       break;

@@ -365,9 +365,13 @@ void GameMenu::DrawMain() {
   }
   if (Tile(TileLabel(kIconCirclePlay, "Resume game").c_str(), width, height) && main)
     Choose(GameMenuAction::kResume);
-  ImGui::BeginDisabled();
-  Tile(TileLabel(kIconDownload, "Save state").c_str(), width, height);
-  Tile(TileLabel(kIconClockRotateLeft, "Load state").c_str(), width, height);
+  ImGui::BeginDisabled(!context_.can_save_state);
+  if (Tile(TileLabel(kIconDownload, "Save state").c_str(), width, height) && main)
+    Choose(GameMenuAction::kSaveState);
+  ImGui::EndDisabled();
+  ImGui::BeginDisabled(!context_.can_load_state);
+  if (Tile(TileLabel(kIconClockRotateLeft, "Load state").c_str(), width, height) && main)
+    Choose(GameMenuAction::kLoadState);
   ImGui::EndDisabled();
   if (main && refocus_) {
     ImGui::SetKeyboardFocusHere();
@@ -543,7 +547,7 @@ void GameMenu::DrawSettings() {
       Choose(GameMenuAction::kRestart);
     ImGui::Spacing();
     ImGui::PushFont(caption_font_, kHintSize);
-    ImGui::TextColored(kMuted, "Save states are unavailable. Manage saves lists in-game saves.");
+    ImGui::TextColored(kMuted, "Manage saves lists in-game saves. Save state replaces this profile's checkpoint.");
     ImGui::PopFont();
     if (CancelPressed()) ShowPage(Page::kMain);
     return;
