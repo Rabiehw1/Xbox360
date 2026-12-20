@@ -70,6 +70,7 @@ class AudioSystem {
     float volumes[kVoiceCategoryCount];
   };
   bool CaptureAudio(AudioImage& image);
+  bool RestoreAudioAtBoot(const AudioImage& image);
   bool SetVoiceCategoryVolume(uint32_t category, float volume);
   bool GetVoiceCategoryVolume(uint32_t category, float* out_volume);
   // The categories set since client |index| last asked, which this clears.
@@ -145,7 +146,8 @@ class AudioSystem {
   int FindFreeClient();
   X_STATUS AddClient(uint32_t callback, uint32_t callback_arg,
                      uint32_t wrapped_callback_arg, HostClient* host_client,
-                     size_t* out_index);
+                     size_t* out_index, int desired_slot = -1,
+                     const ClientImage* restored = nullptr);
 
   std::unique_ptr<xe::threading::Semaphore>
       client_semaphores_[kMaximumClientCount];

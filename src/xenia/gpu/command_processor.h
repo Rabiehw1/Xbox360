@@ -164,12 +164,14 @@ class CommandProcessor {
     reg::DC_LUT_PWL_DATA pwl[128][3];
     uint32_t component, counter, base, size, read, write, frequency, writeback;
     uint64_t select, mask;
-    uint32_t vertex_address;
+    uint32_t vertex_address, interrupt, interrupt_data;
     std::vector<uint32_t> vertex, pixel, microengine;
     std::vector<uint8_t> edram;
   };
   // Invoke only on the GPU worker, between primary buffers.
   bool CaptureGraphics(GraphicsImage& out);
+  bool RestoreGraphicsAtBoot(const GraphicsImage& image);
+  virtual bool UploadEdram(const std::vector<uint8_t>& data) { return false; }
   virtual bool CaptureEdram(std::vector<uint8_t>& out) { return false; }
   virtual bool DumpEdramSnapshotToFile(const std::filesystem::path& path) {
     return false;

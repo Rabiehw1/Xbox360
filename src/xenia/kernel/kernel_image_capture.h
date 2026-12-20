@@ -86,7 +86,7 @@ class KernelImageCapture {
         const uint64_t pos = f.position();
         data = {uint32_t(pos), uint32_t(pos >> 32), f.file_access(),
                 f.is_synchronous_, f.is_alertable_, f.is_buffered_,
-                uint32_t(f.find_index_)};
+                uint32_t(f.find_index_), uint32_t(f.async_event_->Query().state)};
         for (auto& [id, port] : f.completion_ports_) {
           if (!port || port->handles().empty()) return false;
           data.push_back(id);

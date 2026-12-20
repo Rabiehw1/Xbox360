@@ -93,6 +93,8 @@ class GraphicsSystem {
                                           uint32_t block_size_log2);
 
   virtual void SetInterruptCallback(uint32_t callback, uint32_t user_data);
+  uint32_t saved_interrupt_callback() const { return interrupt_callback_; }
+  uint32_t saved_interrupt_data() const { return interrupt_callback_data_; }
   void DispatchInterruptCallback(uint32_t source, uint32_t cpu);
 
   virtual void ClearCaches();

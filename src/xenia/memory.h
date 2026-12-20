@@ -513,6 +513,9 @@ class Memory {
   // fresh Memory before installing devices, never over the running machine.
   bool WriteSnapshot(std::ostream& out);
   bool InitializeFromSnapshot(std::istream& in);
+  // Only for an isolated boot after module setup and before dispatch.
+  // On failure discard that boot, never resume it.
+  bool InstallSnapshotAtBoot(std::istream& in);
 #endif
 
   // Resets all memory to zero and resets all allocations.
@@ -867,6 +870,8 @@ class Memory {
   bool InitializeViewsAndHeaps();
 #if XE_PLATFORM_WIN32
   std::array<BaseHeap*, 9> SnapshotHeaps();
+  bool ApplySnapshotProtections();
+  bool InstallSnapshotMmio(const uint32_t* header);
 #endif
   void UnmapViews();
   bool ClaimUserWindow(uint8_t* user_membase);

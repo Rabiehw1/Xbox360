@@ -27,6 +27,7 @@
 #include "xenia/kernel/util/xfiletime.h"
 #include "xenia/kernel/xmutant.h"
 #include "xenia/kernel/xobject.h"
+#include "xenia/kernel/thread_register_snapshot.h"
 #include "xenia/xbox.h"
 
 namespace xe {
@@ -380,6 +381,7 @@ struct FiberReentryException {
 
 class XThread : public XObject, public cpu::Thread {
   friend class KernelImageCapture;
+  friend class KernelImageRestore;
 
  public:
   static const XObject::Type kObjectType = XObject::Type::Thread;
@@ -439,6 +441,10 @@ class XThread : public XObject, public cpu::Thread {
   void set_name(const std::string_view name);
 
   X_STATUS Create();
+#if XE_PLATFORM_WIN32
+  // Only for an undispatched fiber in a freshly reconstructed kernel.
+  bool PrepareContinuation(const ThreadRegisterSnapshot& record);
+#endif
   X_STATUS Exit(int exit_code);
   X_STATUS Terminate(int exit_code);
 
@@ -518,7 +524,8 @@ class XThread : public XObject, public cpu::Thread {
   X_STATUS Resume(uint32_t* out_suspend_count = nullptr);
   X_STATUS Suspend(uint32_t* out_suspend_count = nullptr);
   X_STATUS Delay(uint32_t processor_mode, uint32_t alertable,
-                 uint64_t interval, uint32_t resume_pc = 0);
+                 uint64_t interval, uint32_t resume_pc = 0,
+                 const SingleWaitSnapshot* restored = nullptr);
 
   xe::threading::Thread* thread() { return thread_.get(); }
 
@@ -790,6 +797,7 @@ class XThread : public XObject, public cpu::Thread {
   void OnHostThreadExitCleanup();
 
  protected:
+  bool CreateGuestFiber();
   bool AllocateStack(uint32_t size);
   void FreeStack();
   void InitializeGuestObject();
@@ -837,6 +845,10 @@ class XThread : public XObject, public cpu::Thread {
   // destructors and RAII guards in host C++ frames are properly unwound.
   // JIT code has DWARF .eh_frame unwind info registered via __register_frame.
 #if XE_PLATFORM_WIN32
+  void FinishRestoredWait();
+  uint32_t restored_pc_ = 0;
+  std::optional<SingleWaitSnapshot> restored_wait_;
+  object_ref<XObject> restored_target_;
   std::jmp_buf reentry_jmp_buf_;
   uint32_t reentry_address_ = 0;
 #endif

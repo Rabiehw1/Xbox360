@@ -195,6 +195,19 @@ uint32_t Clock::QueryGuestUptimeMillis() {
                          std::numeric_limits<uint32_t>::max()));
 }
 
+bool Clock::RestoreAtBoot(uint64_t ticks, uint64_t system_time) {
+  if (cvars::clock_no_scaling) return false;
+  std::lock_guard<tick_mutex_type> lock(tick_mutex_);
+  auto [numerator, denominator] = guest_system_time_ratio_;
+  if (!numerator || !denominator || ticks > UINT64_MAX / numerator) return false;
+  const uint64_t elapsed = ticks * numerator / denominator;
+  if (elapsed > system_time) return false;
+  last_host_tick_count_ = QueryHostTickCount();
+  last_guest_tick_count_ = ticks;
+  guest_system_time_base_ = system_time - elapsed;
+  return true;
+}
+
 void Clock::SetGuestSystemTime(uint64_t system_time) {
   if (cvars::clock_no_scaling) {
     // Time is fixed to host time.

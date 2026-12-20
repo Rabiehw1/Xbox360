@@ -22,6 +22,7 @@ class XThread;
 
 class XMutant : public XObject {
   friend class KernelImageCapture;
+  friend class KernelImageRestore;
 
  public:
   static const XObject::Type kObjectType = XObject::Type::Mutant;

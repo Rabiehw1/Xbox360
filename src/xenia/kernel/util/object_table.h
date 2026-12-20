@@ -22,9 +22,11 @@
 namespace xe {
 namespace kernel {
 struct KernelImage;
+class KernelImageRestore;
 namespace util {
 
 class ObjectTable {
+  friend class xe::kernel::KernelImageRestore;
  public:
   ObjectTable();
   ~ObjectTable();

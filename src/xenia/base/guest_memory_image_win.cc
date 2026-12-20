@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <istream>
 #include <memory>
 #include <ostream>
@@ -123,5 +124,42 @@ void* ReadGuestBacking(std::istream& in) {
   if (!in.read(reinterpret_cast<char*>(&expected), sizeof(expected)) ||
       expected != ~crc) return nullptr;
   return section.release();
+}
+// The fresh title loader has already registered physical aliases with Vulkan,
+// so committing a validated image must keep their section and host addresses.
+// Both section handles are owned by the caller.
+bool CopyGuestBacking(void* destination, void* source) {
+  if (!destination || !source || destination == source) return false;
+  View input(MapViewOfFile(source, FILE_MAP_READ, 0, 0, kSize), UnmapViewOfFile);
+  View output(MapViewOfFile(destination, FILE_MAP_WRITE, 0, 0, kSize),
+              UnmapViewOfFile);
+  if (!input || !output) return false;
+  auto* src = static_cast<const char*>(input.get());
+  auto* dst = static_cast<char*>(output.get());
+  // Precommit before copying any bytes, and reject a fresh machine with an
+  // allocation absent from the image. Never leave stale data in a hole.
+  for (int pass = 0; pass < 2; ++pass) {
+    for (uint64_t pos = 0; pos < kSize;) {
+      MEMORY_BASIC_INFORMATION from{}, to{};
+      if (!VirtualQuery(src + pos, &from, sizeof(from)) ||
+          !VirtualQuery(dst + pos, &to, sizeof(to))) return false;
+      size_t count = (std::min)({size_t(kSize - pos), from.RegionSize, to.RegionSize});
+      if (!count) return false;
+      if (from.State == MEM_COMMIT) {
+        if (!InRange(pos, pos + count) ||
+            (from.Protect & (PAGE_GUARD | PAGE_NOACCESS))) return false;
+        if (!pass) {
+          if (to.State != MEM_COMMIT &&
+              !VirtualAlloc(dst + pos, count, MEM_COMMIT, PAGE_READWRITE)) return false;
+        } else {
+          std::memcpy(dst + pos, src + pos, count);
+        }
+      } else if (from.State != MEM_RESERVE || to.State != MEM_RESERVE) {
+        return false;
+      }
+      pos += count;
+    }
+  }
+  return true;
 }
 }  // namespace xe::memory

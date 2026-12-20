@@ -576,11 +576,51 @@ bool CommandProcessor::CaptureGraphics(GraphicsImage& out) {
   out.select = bin_select_;
   out.mask = bin_mask_;
   out.vertex_address = active_vertex_shader_ucode_address_;
+  out.interrupt = graphics_system_->saved_interrupt_callback();
+  out.interrupt_data = graphics_system_->saved_interrupt_data();
   out.microengine = me_bin_;
   out.vertex.clear();
   out.pixel.clear();
   if (active_vertex_shader_) out.vertex = active_vertex_shader_->ucode_data();
   if (active_pixel_shader_) out.pixel = active_pixel_shader_->ucode_data();
+  return true;
+}
+
+bool CommandProcessor::RestoreGraphicsAtBoot(const GraphicsImage& image) {
+  constexpr uint32_t limit = 1u << 29;
+  if (!kernel::XThread::IsInThread(worker_thread_.get()) ||
+      !image.size || image.size > limit || (image.size & (image.size - 1)) ||
+      (image.base & 3) || image.base > limit - image.size ||
+      image.read >= image.size / 4 || image.write >= image.size / 4 ||
+      image.writeback > limit - 4 || (image.writeback & 3) ||
+      image.component > 2 || !UploadEdram(image.edram)) return false;
+  auto load = [&](xenos::ShaderType type, const std::vector<uint32_t>& words) -> Shader* {
+    if (words.empty()) return nullptr;
+    auto encoded = words;
+    for (auto& word : encoded) word = xe::byte_swap(word);
+    return LoadShader(type, encoded.data(), uint32_t(encoded.size()));
+  };
+  auto* vs = load(xenos::ShaderType::kVertex, image.vertex);
+  auto* ps = load(xenos::ShaderType::kPixel, image.pixel);
+  if ((!vs && !image.vertex.empty()) || (!ps && !image.pixel.empty())) return false;
+  RestoreRegisters(0, image.registers, RegisterFile::kRegisterCount, false);
+  RestoreGammaRamp(image.gamma, image.pwl[0], image.component);
+  active_vertex_shader_ = vs;
+  active_vertex_shader_ucode_address_ = image.vertex_address;
+  active_pixel_shader_ = ps;
+  me_bin_ = image.microengine;
+  counter_ = image.counter;
+  bin_select_ = image.select;
+  bin_mask_ = image.mask;
+  // InitializeRingBuffer would clear commands the game already submitted.
+  primary_buffer_ptr_ = image.base;
+  primary_buffer_size_ = image.size;
+  read_ptr_writeback_ptr_ = image.writeback;
+  read_ptr_update_freq_ = image.frequency;
+  read_ptr_index_ = image.read;
+  graphics_system_->SetInterruptCallback(image.interrupt, image.interrupt_data);
+  write_ptr_index_.store(image.write);
+  write_ptr_index_event_->Set();
   return true;
 }
 

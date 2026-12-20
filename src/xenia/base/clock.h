@@ -82,6 +82,7 @@ class Clock {
 
   // Sets the system time of the guest.
   static void SetGuestSystemTime(uint64_t system_time);
+  static bool RestoreAtBoot(uint64_t ticks, uint64_t system_time);
 
   // Scales a time duration in milliseconds, from guest time.
   static uint32_t ScaleGuestDurationMillis(uint32_t guest_ms);

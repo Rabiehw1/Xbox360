@@ -302,12 +302,34 @@ X_STATUS AudioSystem::RegisterHostClient(HostClient* client,
   return AddClient(0, 0, 0, client, out_index);
 }
 
+bool AudioSystem::RestoreAudioAtBoot(const AudioImage& image) {
+  {
+    std::lock_guard guard(clients_mutex_);
+    for (auto& client : clients_) if (client.in_use) return false;
+    for (size_t i = 0; i < kVoiceCategoryCount; ++i)
+      voice_category_volumes_[i] = image.volumes[i];
+  }
+  for (size_t i = 0; i < kMaximumClientCount; ++i) {
+    const auto& s = image.slots[i];
+    if (!s.occupied) continue;
+    if (s.remaining_us > UINT32_MAX || !s.wrapped ||
+        memory()->QueryRangeAccess(s.wrapped, 4) == memory::PageAccess::kNoAccess ||
+        !processor_->LookupModule(s.callback) ||
+        XFAILED(AddClient(s.callback, s.argument, s.wrapped, nullptr, nullptr,
+                          int(i), &s))) return false;
+  }
+  return true;
+}
+
 X_STATUS AudioSystem::AddClient(uint32_t callback, uint32_t callback_arg,
                                 uint32_t wrapped_callback_arg,
-                                HostClient* host_client, size_t* out_index) {
+                                HostClient* host_client, size_t* out_index,
+                                int desired_slot, const ClientImage* restored) {
   std::lock_guard<std::mutex> clients_lock(clients_mutex_);
 
-  auto index = FindFreeClient();
+  if (desired_slot >= int(kMaximumClientCount) ||
+      (desired_slot >= 0 && clients_[desired_slot].in_use)) return X_STATUS_UNSUCCESSFUL;
+  auto index = desired_slot >= 0 ? desired_slot : FindFreeClient();
   assert_true(index >= 0);
   if (index < 0) {
     return X_STATUS_UNSUCCESSFUL;
@@ -335,8 +357,11 @@ X_STATUS AudioSystem::AddClient(uint32_t callback, uint32_t callback_arg,
   clients_[index].wrapped_callback_arg = wrapped_callback_arg;
   clients_[index].host_client = host_client;
   clients_[index].in_use = true;
-  clients_[index].next_pump_us = 0;
-  clients_[index].voice_category_change_mask = 0xFFFFFFFF;
+  clients_[index].next_pump_us = restored
+      ? uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count()) +
+            restored->remaining_us : 0;
+  clients_[index].voice_category_change_mask = restored ? restored->changed : 0xFFFFFFFF;
   clients_[index].frames_submitted.store(0);
   clients_[index].frames_processed.store(0);
   clients_[index].frames_dropped.store(0);

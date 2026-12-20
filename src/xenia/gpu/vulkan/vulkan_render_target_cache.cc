@@ -4904,18 +4904,18 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
   return true;
 }
 
-void VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
+bool VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
                                                    size_t size_bytes) {
   if (IsDrawResolutionScaled()) {
     // Scaled EDRAM has no 1:1 mapping to a guest snapshot.
-    return;
+    return false;
   }
   if (size_bytes != edram_size_bytes()) {
     XELOGE(
         "VulkanRenderTargetCache: EDRAM snapshot of {} bytes doesn't match the "
         "{} byte EDRAM, check the edram_tile_count it was recorded with",
         size_bytes, edram_size_bytes());
-    return;
+    return false;
   }
 
   const ui::vulkan::VulkanDevice* const vulkan_device =
@@ -4932,7 +4932,7 @@ void VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
       XELOGE(
           "VulkanRenderTargetCache: Failed to create the EDRAM snapshot "
           "restore buffer");
-      return;
+      return false;
     }
   }
 
@@ -4942,7 +4942,7 @@ void VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
     XELOGE(
         "VulkanRenderTargetCache: Failed to map the EDRAM snapshot restore "
         "buffer");
-    return;
+    return false;
   }
 
   // k_32_FLOAT because it's unambiguous.
@@ -4952,7 +4952,7 @@ void VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
               xenos::ColorRenderTargetFormat::k_32_FLOAT));
   if (!full_edram_render_target) {
     dfn.vkUnmapMemory(device, edram_snapshot_restore_buffer_memory_);
-    return;
+    return false;
   }
   assert_false(full_edram_render_target->key().Is64bpp());
   uint32_t pitch_tiles = full_edram_render_target->key().pitch_tiles_at_32bpp;
@@ -5012,6 +5012,7 @@ void VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
   command_processor_.deferred_command_buffer().CmdVkCopyBufferToImage(
       edram_snapshot_restore_buffer_, full_edram_render_target->image(),
       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy_region);
+  return true;
 }
 
 void VulkanRenderTargetCache::DumpAllRenderTargetsToEdram() {

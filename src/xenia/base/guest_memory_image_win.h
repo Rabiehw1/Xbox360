@@ -13,5 +13,6 @@ bool WriteGuestBacking(void* mapping, std::ostream& out);
 // Returns a new, isolated Windows section handle, owned by the caller.
 // Invalid or incomplete images leave the running machine untouched.
 void* ReadGuestBacking(std::istream& in);
+bool CopyGuestBacking(void* destination, void* source);
 
 }  // namespace xe::memory

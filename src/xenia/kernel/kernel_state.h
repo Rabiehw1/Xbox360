@@ -176,6 +176,7 @@ struct KernelVersion {
 };
 
 class KernelState {
+  friend class KernelImageRestore;
  public:
   explicit KernelState(Emulator* emulator);
   ~KernelState();

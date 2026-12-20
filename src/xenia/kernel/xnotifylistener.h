@@ -44,6 +44,7 @@ union XNotificationKey {
 
 class XNotifyListener : public XObject {
   friend class KernelImageCapture;
+  friend class KernelImageRestore;
 
  public:
   static const XObject::Type kObjectType = XObject::Type::NotifyListener;
