@@ -104,13 +104,6 @@ class KernelImageRestore {
 
   bool Bind(const KernelImage& image) {
     auto existing = table_.GetAllObjects();
-    XELOGW("State: fresh objects={} snapshot={}", existing.size(), image.objects.size());
-    for (const auto& e : image.objects) {
-      if (e.type == uint32_t(Type::Thread) && e.payload.size() == 28)
-        XELOGW("State thread {:08X} guest={} main={} running={} handle={:08X} body={:08X}",
-               e.payload[0], e.payload[1], e.payload[2], e.payload[3],
-               e.handles.empty() ? 0u : e.handles.front().value, e.body);
-    }
     objects_.resize(image.objects.size());
     for (auto& obj : existing) {
       size_t i = 0;
@@ -121,8 +114,7 @@ class KernelImageRestore {
         }
       }
       if (i == objects_.size()) {
-        XELOGW("State: unmatched boot object type {} handle={:08X} body={:08X}",
-               uint32_t(obj->type()), obj->handle(), obj->guest_object());
+        XELOGW("State: unmatched boot object type {}", uint32_t(obj->type()));
         return false;
       }
     }
@@ -134,13 +126,11 @@ class KernelImageRestore {
       if (objects_[i]) continue;
       objects_[i].reset(Construct(record));
       if (!objects_[i]) {
-        XELOGW("State: unhandled guest object type {} handle={:08X} body={:08X}",
-               record.type, record.handles.front().value, record.body);
+        XELOGW("State: unhandled guest object type {}", record.type);
         return false;
       }
     }
     // All old and temporary handles are pinned by objects_.
-    XELOGW("State: resetting object table");
     table_.Reset();
     table_.name_table_.clear();
     if ((image.guest_capacity && !table_.Resize(image.guest_capacity, false)) ||
@@ -160,10 +150,7 @@ class KernelImageRestore {
       object->name_ = record.name;
       for (auto h : record.handles) {
         auto* slot = table_.LookupTableInLock(h.value);
-        if (!slot || slot->object) {
-          XELOGW("State: bad handle {:08X}", h.value);
-          return false;
-        }
+        if (!slot || slot->object) return false;
         object->Retain();
         slot->object = object;
         slot->handle_ref_count = int(h.references);
@@ -298,16 +285,12 @@ class KernelImageRestore {
                const std::vector<ThreadRegisterSnapshot>& records) {
     auto lock = xe::global_critical_region::TryAcquire();
     if (!lock.owns_lock() || !Bind(image)) return false;
-    XELOGW("State: bound objects");
     std::unordered_set<uint32_t> running;
     for (size_t i = 0; i < objects_.size(); ++i) {
       if (objects_[i]->type() != Type::Thread) continue;
       auto& t = *static_cast<XThread*>(objects_[i].get());
       const auto& record = image.objects[i];
-      if (!InitThread(t, record)) {
-        XELOGW("State: failed to bind thread {:08X}", t.thread_id());
-        return false;
-      }
+      if (!InitThread(t, record)) return false;
       const auto& p = record.payload;
       if (!p[1] || !p[3]) continue;
       if (!running.insert(p[0]).second || p[18] > 31 || p[19] > 31) return false;
@@ -322,21 +305,16 @@ class KernelImageRestore {
         return false;
       }
     }
-    XELOGW("State: bound threads and dependencies");
     for (auto& record : records) {
       if (!running.erase(record.thread_id)) return false;
       auto thread = state_.GetThreadByID(record.thread_id);
-      if (!thread || !thread->PrepareContinuation(record)) {
-        XELOGW("State: failed continuation {:08X}", record.thread_id);
-        return false;
-      }
+      if (!thread || !thread->PrepareContinuation(record)) return false;
       ready_.push_back(thread.get());
     }
     return running.empty() && !ready_.empty();
   }
 
   void Dispatch() {
-    XELOGW("State: dispatching {} restored threads", ready_.size());
     for (auto* thread : ready_) {
       state_.guest_scheduler()->MarkReady(thread);
     }

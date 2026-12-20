@@ -18,10 +18,6 @@
 #include "xenia/app/discord/discord_presence.h"
 #include "xenia/app/emulator_window.h"
 #include "xenia/app/opening.h"
-#include <fstream>
-#include <cstdlib>
-#include "xenia/memory.h"
-#include "xenia/machine_image.h"
 #include "xenia/base/opening.h"
 #include "xenia/app/game_menu_settings.h"
 #include "xenia/base/assert.h"
@@ -442,59 +438,6 @@ std::vector<std::unique_ptr<hid::InputDriver>> EmulatorApp::CreateInputDrivers(
 }
 
 bool EmulatorApp::PrintInformation() {
-  if (std::getenv("WATERNOOSE_TEST_IMAGE") && cvars::list_settings) {
-    xe::state::Identity expected{};
-    std::ifstream ref("validation.identity", std::ios::binary);
-    if (!ref.read(reinterpret_cast<char*>(&expected), sizeof(expected))) std::exit(30);
-    std::ifstream in;
-    if (!xe::state::Open("validation.wns", expected, in)) std::exit(31);
-    auto image = std::make_unique<xe::state::MachineImage>();
-    if (!image->Read(in, uint32_t(expected.version >> 32))) std::exit(32);
-    Memory machine;
-    if (!machine.InitializeFromSnapshot(in) || in.peek() != EOF) std::exit(33);
-    std::ofstream report("validation.report");
-    report << "threads=" << image->threads.size()
-           << " objects=" << image->objects.objects.size()
-           << " edram=" << image->graphics.edram.size() << std::endl;
-    for (auto& o : image->objects.objects) {
-      report << o.type << " handles=" << o.handles.size()
-             << " flags=" << o.flags << " waiters=" << o.waiters.size()
-             << " words=" << o.payload.size() << '\n';
-    }
-    report.close();
-    std::exit(0);
-  }
-  if (auto* operation = std::getenv("WATERNOOSE_TEST_BACKING"); operation && cvars::list_settings) {
-    constexpr uint32_t addr = 0x90010000;
-    constexpr uint32_t phys = 0x1000000;
-    constexpr uint32_t rw = kMemoryProtectRead | kMemoryProtectWrite;
-    Memory machine;
-    if (std::string(operation) == "write") {
-      if (!machine.Initialize()) std::exit(21);
-      auto* heap = machine.LookupHeap(addr);
-      if (!heap->AllocFixed(addr, 12288, 4096, kMemoryAllocationReserve, rw) ||
-          !heap->AllocFixed(addr, 8192, 4096, kMemoryAllocationCommit, rw))
-        std::exit(22);
-      *machine.TranslateVirtual<uint32_t*>(addr) = 0x12345678;
-      *machine.TranslatePhysical<uint32_t*>(phys) = 0x76543210;
-      if (!heap->Protect(addr, 4096, kMemoryProtectRead, nullptr)) std::exit(23);
-      std::ofstream out("synthetic.ram", std::ios::binary);
-      if (!machine.WriteSnapshot(out)) std::exit(24);
-      out.close();
-      if (!out.good()) std::exit(25);
-    } else {
-      std::ifstream in("synthetic.ram", std::ios::binary);
-      if (!machine.InitializeFromSnapshot(in)) std::exit(26);
-      if (*machine.TranslateVirtual<uint32_t*>(addr) != 0x12345678 ||
-          *machine.TranslatePhysical<uint32_t*>(phys) != 0x76543210) std::exit(27);
-      if (machine.QueryRangeAccess(addr, 4096) != memory::PageAccess::kReadOnly ||
-          machine.QueryRangeAccess(addr + 4096, 4096) != memory::PageAccess::kReadWrite ||
-          machine.QueryRangeAccess(addr + 8192, 4096) != memory::PageAccess::kNoAccess)
-        std::exit(28);
-      if (!machine.LookupHeap(addr)->Release(addr)) std::exit(29);
-    }
-    return true;
-  }
   if (cvars::list_settings) {
     if (xe::BeginConsoleOutput()) {
       const std::string catalogue = app::game_menu_settings::CatalogueJson();

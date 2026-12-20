@@ -304,7 +304,6 @@ X_STATUS AudioSystem::RegisterHostClient(HostClient* client,
 }
 
 bool AudioSystem::RestoreAudioAtBoot(const AudioImage& image) {
-  XELOGI("State: restoring {} XMA contexts", image.xma.frames.size());
   if (!xma_decoder_ || !xma_decoder_->RestoreImage(image.xma)) {
     XELOGW("State: incompatible XMA decoder or context allocation");
     return false;
@@ -412,16 +411,6 @@ void AudioSystem::SubmitFrame(size_t index, float* samples) {
     return;
   }
   clients_[index].frames_submitted++;
-  if (samples && clients_[index].frames_submitted.load() % 300 == 0) {
-    unsigned nonzero = 0;
-    for (uint32_t i = 0; i < AudioDriver::kChannelSamplesDefault; ++i) {
-      uint32_t bits;
-      std::memcpy(&bits, samples + i, sizeof(bits));
-      if (bits != 0 && bits != 0x80000000 && bits != 0x80) ++nonzero;
-    }
-    XELOGI("Audio test submitted={} nonzero={}",
-           clients_[index].frames_submitted.load(), nonzero);
-  }
   clients_[index].frames_processed++;
   // Keep the guest audio clock running while the startup soundtrack owns output.
   static float opening_silence[apu::AudioDriver::kFrameSamplesMax] = {};

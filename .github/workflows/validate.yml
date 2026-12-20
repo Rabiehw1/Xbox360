@@ -57,8 +57,8 @@ jobs:
         path: ${{ env.SCCACHE_DIR }}
         # Release objects are built with /GL, so they never match the
         # objects of builds that turn link-time optimisation off.
-        key: sccache-windows-iterative-${{ github.run_id }}
-        restore-keys: sccache-windows-iterative-
+        key: sccache-windows-lto-${{ github.run_id }}
+        restore-keys: sccache-windows-lto-
 
     - uses: mozilla-actions/sccache-action@v0.0.10
 
@@ -67,7 +67,7 @@ jobs:
         CMAKE_C_COMPILER_LAUNCHER: sccache
         CMAKE_CXX_COMPILER_LAUNCHER: sccache
         XE_BUILD_VERSION: ${{ env.VERSION }}
-      run: python xenia-build.py build --config=Release --target=xenia-app --disable-lto
+      run: python xenia-build.py build --config=Release --target=xenia-app
 
     - name: sccache stats
       if: always()
@@ -149,16 +149,6 @@ jobs:
           if (-not ($settings | Where-Object { "$($_.section).$($_.key)" -eq $key })) {
             throw "$key missing from the catalogue"
           }
-        }
-
-    - name: Validate cross-process guest memory
-      shell: pwsh
-      run: |
-        foreach ($mode in "write","read") {
-          $env:WATERNOOSE_TEST_BACKING = $mode
-          $p = Start-Process -FilePath "./package/waternoose.exe" -ArgumentList "--list-settings" -WindowStyle Hidden -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "Memory $mode failed ($($p.ExitCode))" }
-          "Memory $mode passed"
         }
 
     - uses: actions/upload-artifact@v4

@@ -61,9 +61,17 @@ The in-game audio and controls stay muted during playback. The library and unatt
 runs do not play the opening. A first-run profile prompt follows playback if needed.
 
 Press **Guide** or **Escape**, or hold **Back + Start** for one second, to pause and
-open the game menu. Choose **Resume game**, **Settings** or **Return to library**
-(**Quit Waternoose** outside Arcadia). Save state and Load state are disabled because
-the Xbox 360 core does not implement save states. B, Guide and Escape go back one level.
+open the game menu. B, Guide and Escape go back one level.
+
+**Save state** writes an offline gameplay checkpoint on Windows with Vulkan. Wait
+for the confirmation before quitting. **Load state** restores that point, including
+after closing Waternoose and launching the same game again. Use the same player
+profile, game build, graphics scale and XMA decoder. Load is disabled when there
+is no matching slot. Saving again replaces the previous checkpoint for that slot.
+
+Checkpoints can take hundreds of megabytes. Keep your regular in-game saves.
+Loading a checkpoint does not rewind files already written to storage. Use only
+states you created locally. See [save state compatibility and tests](docs/save-state-validation.md).
 
 **Settings → General** includes Screenshot, Manage saves, Change disc (dashboard only)
 and Restart game. Manage saves lists saved games by profile and asks for confirmation

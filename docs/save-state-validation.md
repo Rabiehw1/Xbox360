@@ -1,0 +1,29 @@
+# Waternoose gameplay checkpoints
+
+## Using a slot
+
+On Windows, launch the title with Vulkan and networking off. Open the game menu with Guide or Escape, then select **Save state**. After the success notification, continue playing or exit. Open **Load state** from the same game to return to that checkpoint.
+
+Waternoose keeps one local file under `<storage root>/states/<title ID>/` per executable hash, player-one profile and Vulkan render layout. The layout includes both resolution scales and the EDRAM tile count. Changing them can make a different slot appear. A new save replaces only the matching slot. Never share a checkpoint. It contains guest memory, including game and profile data. The integrity check detects accidental file damage and does not authenticate untrusted files.
+
+This feature targets offline games. The dashboard and active network transport are excluded. The capture can decline unsupported thread continuations, live network connections, host audio clients or busy devices. If saving fails, keep the running session, wait for gameplay to settle and check the log. A failed write leaves the prior slot in place. Normal in-game saves and other files on disk do not rewind. A state from an incompatible format or a different build of a game may be unusable.
+
+## Implementation
+
+* The GPU worker starts a capture between primary command buffers. The six guest CPU dispatchers rendezvous, then the device gate excludes competing workers. Snapshots encode guest registers and resumable waits, kernel objects and aliases, timing, Vulkan and audio data, and sparse memory.
+* The file is staged on the same volume. Only a complete write, checksum and close allow the slot to be replaced. Version the format when the interpretation of any section changes.
+* Before relaunch, the loader checks the file size, checksum, identity, thread and object records and device section sizes. It checks identity again against the new executable. Kernel objects, file handles, fibers, CPU contexts and device bindings are rebuilt in a freshly suspended game. Never copy a host stack, native handle or codec pointer into a state.
+* A failure after teardown must abort the new launch before guest dispatch. The previous running session is no longer available at that stage. Keep the slot for diagnosis.
+
+## Regression checks
+
+Run `./tools/test-snapshot-components.ps1` with MSYS2 UCRT GCC when changing checkpoint code, the scheduler, kernel objects, memory, graphics or audio. It exercises worker exclusion, scheduler timeouts, CPU records, memory aliases, page protections, invalid input, handle aliases, slot replacement and scaled EDRAM ordering.
+
+For a release test, use a disposable storage root and an offline game. Check the following on Windows.
+
+1. Start 50 Cent: Blood on the Sand. In the street, fire once to go from eight to seven rounds. Save using the menu and wait for confirmation.
+2. Move away and fire twice. Check five rounds. Load through the menu and confirm the saved position, seven rounds, animation, movement, firing and audio delivery.
+3. Exit Waternoose completely. Launch the same game from the same storage root. Load the slot and repeat the gameplay checks.
+4. Repeat at 2× on both axes. Switch back to 1× and check slot isolation.
+5. Test a damaged copy in the disposable profile. A failed integrity check must leave gameplay responsive. Verify a failed write leaves the previous checkpoint usable.
+6. Confirm normal launch, menu pause and resume, ordinary in-game saves and exit still work. Inspect the log for new errors. Run the same checks with a signed-in local profile when changing profile or storage logic.
