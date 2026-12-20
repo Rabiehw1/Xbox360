@@ -1,21 +1,29 @@
-# Waternoose save state development
+# Waternoose gameplay checkpoints
 
-Save state and Load state are disabled. This branch contains CPU and memory components. There is no playable state file format yet. Do not use a memory image to resume a game.
+## Using a slot
 
-## Windows checks
+On Windows, launch the title with Vulkan and networking off. Open the game menu with Guide or Escape, then select **Save state**. After the success notification, continue playing or exit. Open **Load state** from the same game to return to that checkpoint.
 
-Run `./tools/test-snapshot-components.ps1` with MSYS2 UCRT GCC. The tests exercise the six CPU dispatchers, timeout and shutdown behavior, register and wait records, sparse backing memory, aliasing, allocation records, page protection and invalid input.
+Waternoose keeps one local file under `<storage root>/states/<title ID>/` per executable hash, player-one profile and Vulkan render layout. The layout includes both resolution scales and the EDRAM tile count. Changing them can make a different slot appear. A new save replaces only the matching slot. Never share a checkpoint. It contains guest memory, including game and profile data. The integrity check detects accidental file damage and does not authenticate untrusted files.
 
-The separate validation branch at cb9056a includes instrumentation and a non-publishing workflow. Keep that instrumentation out of release builds.
+This feature targets offline games. The dashboard and active network transport are excluded. The capture can decline unsupported thread continuations, live network connections, host audio clients or busy devices. If saving fails, keep the running session, wait for gameplay to settle and check the log. A failed write leaves the prior slot in place. Normal in-game saves and other files on disk do not rewind. A state from an incompatible format or a different build of a game may be unusable.
 
-* In a disposable working directory, run the validation executable with `--list-settings` and process environment `WATERNOOSE_TEST_BACKING=write`, then in a new process with `WATERNOOSE_TEST_BACKING=read`. Both exited successfully on Windows with a 546,371,004-byte synthetic RAM image. This checks the real Memory manager across process exit.
-* In a separate profile without the test variable, run 50 Cent Blood on the Sand with Vulkan at native resolution. Open the game menu during the street objective. The validation executable samples the CPU before suspending the game. One title capture and ten gameplay captures recorded 15 guest threads each, with identical bytes after decoding and encoding. These checks do not execute the restored continuations.
-* The previous build eedf73f missed one or two PCs on two of seven gameplay samples. A waiter can be ready but still inside BlockCurrentThread. Keep the continuation until the actual fiber resumes. Preserve the live registry check for threads without guest handles, and reject nested host entries.
+## Implementation
 
-## Conditions for a complete state
+* The GPU worker starts a capture between primary command buffers. The six guest CPU dispatchers rendezvous, then the device gate excludes competing workers. Snapshots encode guest registers and resumable waits, kernel objects and aliases, timing, Vulkan and audio data, and sparse memory.
+* The file is staged on the same volume. Only a complete write, checksum and close allow the slot to be replaced. Version the format when the interpretation of any section changes.
+* Before relaunch, the loader checks the file size, checksum, identity, thread and object records and device section sizes. It checks identity again against the new executable. Kernel objects, file handles, fibers, CPU contexts and device bindings are rebuilt in a freshly suspended game. Never copy a host stack, native handle or codec pointer into a state.
+* A failure after teardown must abort the new launch before guest dispatch. The previous running session is no longer available at that stage. Keep the slot for diagnosis.
 
-1. Stop new guest work and synchronize the audio callback worker, GPU command thread and deferred I/O with the CPU barrier. AudioSystem::WorkerThreadMain can enter guest code independently. XFile::RunPostedIo and CommandProcessor::CallInThread queue host functions that cannot be persisted as addresses. Drain or encode outstanding work, with timeout and rollback.
-2. Capture CPU, RAM, guest clock, kernel objects, handle aliases, open files and offsets, timers, APCs, wait ordering, scheduler state, GPU registers, EDRAM, pending commands and audio clients at one consistent instant. Reject unsupported device configurations before touching an existing slot. Vulkan currently skips scaled EDRAM restoration.
-3. Recreate the kernel objects and device bindings on a fresh machine. Rebuild fibers with validated executable PCs and restored registers. Complete pending waits with the right status and APC behavior. Do not serialize native stacks, host handles or native callbacks.
-4. Validate title, media, profile, version, section lengths and integrity before changing the running session. Write to a temporary file and replace the slot atomically only after success. Failures must preserve both the running game and the previous slot.
-5. Connect the menu actions. On Windows save with seven rounds, fire twice, reload and verify seven rounds, position, controls, sound and graphics. Fully exit Waternoose, relaunch, reload the same slot and repeat. Check rejection of truncated, wrong-title and incompatible snapshots. Keep main unchanged until these pass.
+## Regression checks
+
+Run `./tools/test-snapshot-components.ps1` with MSYS2 UCRT GCC when changing checkpoint code, the scheduler, kernel objects, memory, graphics or audio. It exercises worker exclusion, scheduler timeouts, CPU records, memory aliases, page protections, invalid input, handle aliases, slot replacement and scaled EDRAM ordering.
+
+For a release test, use a disposable storage root and an offline game. Check the following on Windows.
+
+1. Start 50 Cent: Blood on the Sand. In the street, fire once to go from eight to seven rounds. Save using the menu and wait for confirmation.
+2. Move away and fire twice. Check five rounds. Load through the menu and confirm the saved position, seven rounds, animation, movement, firing and audio delivery.
+3. Exit Waternoose completely. Launch the same game from the same storage root. Load the slot and repeat the gameplay checks.
+4. Repeat at 2× on both axes. Switch back to 1× and check slot isolation.
+5. Test a damaged copy in the disposable profile. A failed integrity check must leave gameplay responsive. Verify a failed write leaves the previous checkpoint usable.
+6. Confirm normal launch, menu pause and resume, ordinary in-game saves and exit still work. Inspect the log for new errors. Run the same checks with a signed-in local profile when changing profile or storage logic.
