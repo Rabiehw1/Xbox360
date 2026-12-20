@@ -56,12 +56,14 @@ jobs:
         if ($LASTEXITCODE) { throw "fetchdata failed" }
 
     - name: Compiler cache
-      uses: actions/cache@v4
+      # Reads the cache main's releases save and never saves one: branch
+      # caches can't be read from main, and each ~2.3 GB save pushes main's
+      # out of the repository's 10 GB.
+      uses: actions/cache/restore@v4
       with:
         path: ${{ env.SCCACHE_DIR }}
-        # Without /GL these objects never match the release build's.
-        key: sccache-windows-nolto-${{ github.run_id }}
-        restore-keys: sccache-windows-nolto-
+        key: sccache-windows-lto-${{ github.run_id }}
+        restore-keys: sccache-windows-lto-
 
     - uses: mozilla-actions/sccache-action@v0.0.10
 
@@ -70,17 +72,14 @@ jobs:
         CMAKE_C_COMPILER_LAUNCHER: sccache
         CMAKE_CXX_COMPILER_LAUNCHER: sccache
         XE_BUILD_VERSION: ${{ env.VERSION }}
-      # Link-time optimisation adds ~7 min to the link and only matters for
-      # released builds, so validation skips it.
-      run: python xenia-build.py build --config=Release --target=xenia-app --disable-lto
+      # Built like a release so its objects match main's cache.
+      run: python xenia-build.py build --config=Release --target=xenia-app
 
     - name: sccache stats
       if: always()
       shell: pwsh
       run: |
         sccache --show-stats
-        # Stopping the server writes its index before the cache is saved.
-        sccache --stop-server
         "{0:N2} GB in the compiler cache" -f ((Get-ChildItem $env:SCCACHE_DIR -Recurse -File |
           Measure-Object Length -Sum).Sum / 1GB)
 
