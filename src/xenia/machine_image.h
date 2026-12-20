@@ -12,6 +12,7 @@
 #include "xenia/gpu/command_processor.h"
 #include "xenia/kernel/guest_scheduler.h"
 #include "xenia/kernel/kernel_image.h"
+#include "xenia/kernel/kernel_image_restore.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/thread_snapshot_io.h"
 #include "xenia/kernel/user_module.h"
@@ -62,6 +63,7 @@ struct MachineImage {
            transfer(g.base) && transfer(g.size) && transfer(g.read) &&
            transfer(g.write) && transfer(g.frequency) && transfer(g.writeback) &&
            transfer(g.select) && transfer(g.mask) && transfer(g.vertex_address) &&
+           transfer(g.interrupt) && transfer(g.interrupt_data) &&
            array(g.vertex, 65536) && array(g.pixel, 65536) &&
            array(g.microengine, 65536) && array(g.edram, 128u << 20) &&
            !g.edram.empty();
@@ -78,7 +80,7 @@ inline Identity CurrentIdentity(Emulator& machine) {
   auto module = kernel->GetExecutableModule();
   auto* profile = kernel->xam_state()->profile_manager()->GetProfile(uint8_t(0));
   return {machine.title_id(), module ? module->hash().value_or(0) : 0,
-          profile ? profile->xuid() : 0, 1};
+          profile ? profile->xuid() : 0, 2};
 }
 
 // Called on the command processor worker at a primary buffer boundary.
@@ -121,5 +123,54 @@ inline bool CaptureToFile(Emulator& machine, gpu::CommandProcessor& cp,
     }
     return false;
   });
+}
+// Called only after loading the same executable in a fresh instance and
+// before resuming the launch thread. A failure after memory installation must
+// abort this instance. Never invoke this against a running title.
+inline bool RestoreBeforeDispatch(Emulator& machine, gpu::CommandProcessor& cp,
+                                  const std::filesystem::path& path) {
+  std::ifstream file;
+  auto image = std::make_unique<MachineImage>();
+  if (!Open(path, CurrentIdentity(machine), file) || !image->Read(file)) {
+    XELOGW("State: invalid or mismatched machine image");
+    return false;
+  }
+  auto* state = machine.kernel_state();
+  bool attempted = false;
+  auto restore = [&]() {
+    SnapshotGate::Stop stopped;
+    if (!stopped) return false;
+    attempted = true;
+    if (!machine.memory()->InstallSnapshotAtBoot(file)) {
+      XELOGW("State: memory installation failed");
+      return false;
+    }
+    if (!Clock::RestoreAtBoot(image->ticks, image->system_time)) {
+      XELOGW("State: guest clock installation failed");
+      return false;
+    }
+    kernel::KernelImageRestore objects(*state);
+    if (!objects.Prepare(image->objects, image->threads)) {
+      XELOGW("State: kernel reconstruction failed");
+      return false;
+    }
+    if (!cp.RestoreGraphicsAtBoot(image->graphics)) {
+      XELOGW("State: GPU reconstruction failed");
+      return false;
+    }
+    if (!machine.audio_system() ||
+        !machine.audio_system()->RestoreAudioAtBoot(image->audio)) {
+      XELOGW("State: audio reconstruction failed");
+      return false;
+    }
+    objects.Dispatch();
+    return true;
+  };
+  for (unsigned retry = 0; retry < 12 && !attempted; ++retry) {
+    if (state->guest_scheduler()->WithDispatchStopped(
+            std::chrono::milliseconds(300), restore)) return true;
+    if (!attempted) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  }
+  return false;
 }
 }  // namespace xe::state

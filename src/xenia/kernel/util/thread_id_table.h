@@ -36,6 +36,24 @@ class ThreadIdTable {
     return (uint32_t(high_byte_) << 24) | (slot << 2);
   }
 
+  // Restore a specific live slot, including when lower IDs have been freed.
+  bool Reserve(uint32_t id) {
+    if ((id >> 24) != high_byte_ || (id & 3)) return false;
+    uint32_t slot = (id & 0xffffff) >> 2;
+    if (slot > 65535) return false;
+    while (next_free_.size() <= slot)
+      next_free_.push_back(uint32_t(next_free_.size() + 1));
+    auto* next = &free_slot_;
+    while (*next < next_free_.size()) {
+      if (*next == slot) {
+        *next = next_free_[slot];
+        return true;
+      }
+      next = &next_free_[*next];
+    }
+    return false;
+  }
+
   void Release(uint32_t thread_id) {
     const uint32_t slot = (thread_id & 0xFFFFFF) >> 2;
     assert_true(thread_id >> 24 == high_byte_ && slot < next_free_.size());

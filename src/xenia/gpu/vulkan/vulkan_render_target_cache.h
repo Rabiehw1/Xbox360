@@ -752,7 +752,7 @@ class VulkanRenderTargetCache final : public RenderTargetCache {
   void EndEdramSnapshotReadback() override;
 
  public:
-  void RestoreEdramSnapshot(const void* snapshot, size_t size_bytes);
+  bool RestoreEdramSnapshot(const void* snapshot, size_t size_bytes);
 
  private:
   bool gamma_render_target_as_unorm16_ = false;

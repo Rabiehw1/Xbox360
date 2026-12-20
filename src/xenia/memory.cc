@@ -431,6 +431,42 @@ bool Memory::InitializeFromSnapshot(std::istream& in) {
                           heap->page_table_, heap->unreserved_page_count_))
       return false;
     heap->RebuildFreeBlocks();
+  }
+  if (!ApplySnapshotProtections()) return false;
+  return InstallSnapshotMmio(header);
+}
+
+bool Memory::InstallSnapshotAtBoot(std::istream& in) {
+  uint32_t header[3];
+  if (!mapping_ || !mmio_handler_ || user_page_table_ || user_virtual_membase() ||
+      !in.read(reinterpret_cast<char*>(header), sizeof(header)) ||
+      header[0] != 1 || header[1] || header[2]) return false;
+  void* staged = memory::ReadGuestBacking(in);
+  if (!staged) return false;
+  auto close = [](void* section) { memory::CloseFileMappingHandle(section, {}); };
+  std::unique_ptr<void, decltype(close)> cleanup(staged, close);
+  auto heaps = SnapshotHeaps();
+  std::array<std::vector<PageEntry>, 9> tables;
+  std::array<uint32_t, 9> available{};
+  for (size_t i = 0; i < heaps.size(); ++i) {
+    auto& heap = *heaps[i];
+    tables[i].resize(heap.page_table_.size());
+    if (!memory::ReadHeap(in, heap.heap_base_, heap.page_size_,
+                          tables[i], available[i])) return false;
+  }
+  if (in.peek() != EOF || !memory::CopyGuestBacking(mapping_, staged))
+    return false;
+  for (size_t i = 0; i < heaps.size(); ++i) {
+    auto& heap = *heaps[i];
+    heap.page_table_.swap(tables[i]);
+    heap.unreserved_page_count_ = available[i];
+    heap.RebuildFreeBlocks();
+  }
+  return ApplySnapshotProtections();
+}
+
+bool Memory::ApplySnapshotProtections() {
+  for (auto* heap : SnapshotHeaps()) {
     // Restore the guest protections on each view. The GPU must re-arm its
     // write watches on the new mapping when it is attached.
     const auto& pages = heap->page_table_;
@@ -449,6 +485,10 @@ bool Memory::InitializeFromSnapshot(std::istream& in) {
       start = end + 1;
     }
   }
+  return true;
+}
+
+bool Memory::InstallSnapshotMmio(const uint32_t* header) {
   mmio_handler_ = cpu::MMIOHandler::Install(
       virtual_membase_, physical_membase_, physical_membase_ + 0x1FFFFFFF,
       HostToGuestVirtualThunk, this, AccessViolationCallbackThunk, this,

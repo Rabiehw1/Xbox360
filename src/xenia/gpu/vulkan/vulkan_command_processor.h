@@ -444,6 +444,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
 
   void InitializeTrace() override;
   bool CaptureEdram(std::vector<uint8_t>& out) override;
+  bool UploadEdram(const std::vector<uint8_t>& data) override;
   bool DumpEdramSnapshotToFile(const std::filesystem::path& path) override;
 
  private:

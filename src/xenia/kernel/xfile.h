@@ -135,6 +135,7 @@ static bool IsValidPath(const std::string_view s, bool is_pattern) {
 
 class XFile : public XObject {
   friend class KernelImageCapture;
+  friend class KernelImageRestore;
 
  public:
   static const XObject::Type kObjectType = XObject::Type::File;

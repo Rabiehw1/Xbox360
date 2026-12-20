@@ -335,6 +335,34 @@ void XThread::FreeStack() {
   }
 }
 
+bool XThread::CreateGuestFiber() {
+  fiber_exit_event_ = xe::threading::Event::CreateManualResetEvent(false);
+  xe::threading::Fiber::CreationParameters fiber_params;
+  fiber_params.stack_size = 16_MiB;
+  fiber_ = xe::threading::Fiber::Create(fiber_params, [this]() {
+    // Terminated before the first dispatch.
+    kernel_state()->guest_scheduler()->ExitIfTerminated();
+    running_ = true;
+    // Never returns: Execute() ends in Exit(), which hands us to the
+    // scheduler and yields to the dispatcher forever.
+    Execute();
+  });
+  if (!fiber_) {
+    XELOGE("CreateThread failed (fiber)");
+    return false;
+  }
+  // Held until the scheduler reclaims the exited fiber, so a guest handle
+  // release cannot free the stack out from under a running thread.
+  Retain();
+  if (thread_name_.empty()) {
+    set_name(fmt::format("XThread{:04X}", thread_id_));
+  }
+  scheduler_links_.profiler_log =
+      xe::Profiler::CreateThreadLog(thread_name_.c_str());
+  kernel_state()->guest_scheduler()->EnsureStarted();
+  return true;
+}
+
 X_STATUS XThread::Create() {
   // Thread kernel object.
   if (!CreateNative<X_KTHREAD>()) {
@@ -443,30 +471,7 @@ X_STATUS XThread::Create() {
     // The thread runs on a fiber the scheduler multiplexes onto its dispatch
     // host thread. The scheduler binds our TLS (SetCurrentThread) before
     // switching to this fiber, so the entry doesn't repeat it.
-    fiber_exit_event_ = xe::threading::Event::CreateManualResetEvent(false);
-    xe::threading::Fiber::CreationParameters fiber_params;
-    fiber_params.stack_size = 16_MiB;
-    fiber_ = xe::threading::Fiber::Create(fiber_params, [this]() {
-      // Terminated before the first dispatch.
-      kernel_state()->guest_scheduler()->ExitIfTerminated();
-      running_ = true;
-      // Never returns: Execute() ends in Exit(), which hands us to the
-      // scheduler and yields to the dispatcher forever.
-      Execute();
-    });
-    if (!fiber_) {
-      XELOGE("CreateThread failed (fiber)");
-      return X_STATUS_NO_MEMORY;
-    }
-    // Held until the scheduler reclaims the exited fiber, so a guest handle
-    // release cannot free the stack out from under a running thread.
-    Retain();
-    if (thread_name_.empty()) {
-      set_name(fmt::format("XThread{:04X}", thread_id_));
-    }
-    scheduler_links_.profiler_log =
-        xe::Profiler::CreateThreadLog(thread_name_.c_str());
-    kernel_state()->guest_scheduler()->EnsureStarted();
+    if (!CreateGuestFiber()) return X_STATUS_NO_MEMORY;
   } else {
     // Host-routine threads (XHostThread) not created on a fiber run host loops
     // and blocking calls on their own host thread.
@@ -726,16 +731,69 @@ void XThread::ReleaseThreadId() {
   kernel_state_->UnregisterThread(this);
 }
 
+#if XE_PLATFORM_WIN32
+bool XThread::PrepareContinuation(const ThreadRegisterSnapshot& record) {
+  if (!guest_thread_ || running_ || !thread_state_ || !fiber_ ||
+      scheduler_links_.has_run || restored_pc_ || record.thread_id != thread_id_)
+    return false;
+  auto* context = thread_state_->context();
+  cpu::ppc::PPCContext check{};
+  check.thread_id = thread_id_;
+  uint32_t pc = 0;
+  if (!cpu::ppc::RegisterImage::Restore(record.registers, check, pc) ||
+      pc == 0xBCBCBCBC || !kernel_state()->processor()->LookupModule(pc) ||
+      memory()->QueryRangeAccess(pc, 4) == memory::PageAccess::kNoAccess ||
+      memory()->QueryRangeAccess(uint32_t(check.r[1]), 4) ==
+          memory::PageAccess::kNoAccess) return false;
+  object_ref<XObject> target;
+  if (record.wait && !record.wait->delay) {
+    auto& w = *record.wait;
+    target = kernel_state()->object_table()->LookupObject<XObject>(w.handle);
+    if (!target || target->guest_object() != w.object_address ||
+        w.remaining_ms > UINT64_MAX - Clock::QueryHostUptimeMillis())
+      return false;
+  }
+  if (!cpu::ppc::RegisterImage::Restore(record.registers, *context, restored_pc_))
+    return false;
+  restored_wait_ = record.wait;
+  restored_target_ = std::move(target);
+  return true;
+}
+
+void XThread::FinishRestoredWait() {
+  if (!restored_wait_) return;
+  auto w = *restored_wait_;
+  restored_wait_.reset();
+  auto* ctx = thread_state_->context();
+  X_STATUS status;
+  if (w.delay) {
+    status = Delay(w.mode, w.alertable, 0, restored_pc_, &w);
+    xboxkrnl::xeProcessKernelApcs(ctx);
+  } else {
+    status = restored_target_->Wait(w.reason, w.mode, w.alertable, nullptr,
+                                    true, restored_pc_, &w);
+    restored_target_.reset();
+  }
+  if (w.alertable && status == X_STATUS_USER_APC)
+    xboxkrnl::xeProcessUserApcs(ctx);
+  // Match the PPC kernel export shim's sign extension.
+  ctx->r[3] = uint64_t(int32_t(status));
+}
+#endif
+
 void XThread::Execute() {
   XELOGD("XThread::Execute thid {} (handle={:08X}, '{}', native={:08X})",
          thread_id_, handle(), thread_name_,
          thread_ ? thread_->system_id() : 0);
   guest_object<X_KTHREAD>()->thread_state = KTHREAD_STATE_RUNNING;
-  // Let the kernel know we are starting.
-  kernel_state()->OnThreadExecute(this);
-
-  // Dispatch any APCs that were queued before the thread was created first.
-  DeliverAPCs();
+  // A restored thread already ran its DLL attachment callbacks.
+#if XE_PLATFORM_WIN32
+  if (!restored_pc_)
+#endif
+  {
+    kernel_state()->OnThreadExecute(this);
+    DeliverAPCs();
+  }
 
   uint32_t address;
   std::vector<uint64_t> args;
@@ -790,6 +848,10 @@ void XThread::Execute() {
 #else
   if (setjmp(reentry_jmp_buf_) != 0) {
     next_address = reentry_address_;
+  } else if (restored_pc_) {
+    FinishRestoredWait();
+    next_address = restored_pc_;
+    restored_pc_ = 0;
   } else {
     exit_code = static_cast<int>(kernel_state()->processor()->Execute(
         thread_state_, address, args.data(), args.size()));
@@ -1214,7 +1276,8 @@ X_STATUS XThread::Suspend(uint32_t* out_suspend_count) {
 }
 
 X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable,
-                        uint64_t interval, uint32_t resume_pc) {
+                        uint64_t interval, uint32_t resume_pc,
+                        const SingleWaitSnapshot* restored) {
   int64_t timeout_ticks = interval;
   uint32_t timeout_ms;
   if (timeout_ticks > 0) {
@@ -1230,7 +1293,14 @@ X_STATUS XThread::Delay(uint32_t processor_mode, uint32_t alertable,
     timeout_ms = 0;
   }
 
-  timeout_ms = Clock::ScaleGuestDurationMillis(timeout_ms);
+  if (restored) {
+    if (!restored->delay || !restored->timed || restored->remaining_ms > UINT32_MAX)
+      return X_STATUS_INVALID_PARAMETER;
+    timeout_ms = uint32_t(restored->remaining_ms);
+    if (!timeout_ms) return X_STATUS_SUCCESS;
+  } else {
+    timeout_ms = Clock::ScaleGuestDurationMillis(timeout_ms);
+  }
 
   if (fiber_) {
     // Cooperative path: yield/park the fiber instead of sleeping the dispatch

@@ -26,6 +26,7 @@ static_assert_size(X_KEVENT, 0x10);
 
 class XEvent : public XObject {
   friend class KernelImageCapture;
+  friend class KernelImageRestore;
 
  public:
   static const XObject::Type kObjectType = XObject::Type::Event;

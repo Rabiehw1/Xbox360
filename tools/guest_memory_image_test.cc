@@ -80,6 +80,18 @@ int main(int argc, char** argv) {
   Check(first[0x100001000ull] == 'Y');
   MEMORY_BASIC_INFORMATION info{};
   Check(VirtualQuery(first + 0x100000, &info, sizeof(info)) && info.State == MEM_RESERVE);
+  HANDLE fresh = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr,
+      PAGE_READWRITE | SEC_RESERVE, 1, 0x20010000, nullptr);
+  Check(fresh != nullptr);
+  auto* held = static_cast<char*>(MapViewOfFile(fresh, FILE_MAP_WRITE, 0, 0, 0));
+  Check(held && xe::memory::CopyGuestBacking(fresh, section));
+  Check(held[0x401fff] == 'T' && held[0x100001000ull] == 'Y');
+  Check(VirtualAlloc(held + 0x100000, 4096, MEM_COMMIT, PAGE_READWRITE));
+  held[0x401fff] = 'Z';
+  Check(!xe::memory::CopyGuestBacking(fresh, section));
+  Check(held[0x401fff] == 'Z');
+  UnmapViewOfFile(held);
+  CloseHandle(fresh);
   UnmapViewOfFile(alias);
   UnmapViewOfFile(first);
   CloseHandle(section);
