@@ -84,6 +84,7 @@
 #include "xenia/vfs/zar_metadata.h"
 #if XE_PLATFORM_WIN32
 #include "xenia/kernel/xam/xam_xnet.h"
+#include "xenia/apu/xma_decoder.h"
 #include "xenia/machine_image.h"
 #endif
 
@@ -1707,6 +1708,8 @@ void Emulator::CheckpointAvailability(bool& save, bool& load) {
   std::unique_lock lock(launch_mutex_, std::try_to_lock);
   if (!lock || checkpoint_busy() || !is_title_open() || is_relaunching() ||
       !kernel_state_ || !graphics_system_ || !audio_system_ ||
+      !memory_ || !memory_->SupportsSnapshot() || cvars::clock_no_scaling ||
+      !audio_system_->xma_decoder() ||
       last_launch_path_.empty() || cvars::gpu != "vulkan" ||
       kernel::xam::XNetEnabled() || kernel::IsSystemTitle(title_id())) return;
   const auto path = CheckpointSlot(*this);
@@ -1739,7 +1742,9 @@ bool Emulator::RequestCheckpoint(bool load, std::function<void(bool)> completion
             std::ifstream file;
             auto image = std::make_unique<state::MachineImage>();
             if (state::Open(slot, state::CurrentIdentity(*this), file) &&
-                image->Read(file, graphics_system_->command_processor()->CheckpointLayout())) {
+                image->Read(file, graphics_system_->command_processor()
+                                      ->CheckpointLayout()) &&
+                audio_system_->xma_decoder()->AcceptsImage(image->audio.xma)) {
               file.close();
               image.reset();
               checkpoint_restored_ = false;

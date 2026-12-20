@@ -267,10 +267,21 @@ bool XmaDecoder::CaptureImage(XmaImage& image) {
   return image.decoder != 0;
 }
 
-bool XmaDecoder::RestoreImage(const XmaImage& image) {
-  if (image.decoder != contexts_[0]->DecoderId() ||
+bool XmaDecoder::AcceptsImage(const XmaImage& image) const {
+  if (!image.decoder || image.decoder != contexts_[0]->DecoderId() ||
       image.registers[XmaRegister::ContextArrayAddress] != context_array_ptr() ||
       image.frames.size() > kContextCount) return false;
+  std::array<bool, kContextCount> used{};
+  for (const auto& frame : image.frames) {
+    if (frame.index >= kContextCount || used[frame.index] || frame.enabled > 1)
+      return false;
+    used[frame.index] = true;
+  }
+  return true;
+}
+
+bool XmaDecoder::RestoreImage(const XmaImage& image) {
+  if (!AcceptsImage(image)) return false;
   auto& bitmap = context_bitmap_.data();
   if (bitmap.size() * 64 != kContextCount) return false;
   bool wake = false;

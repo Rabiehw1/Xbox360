@@ -491,21 +491,26 @@ X_HRESULT XLiveBaseApp::XStorageBuildServerPath(uint32_t args_ptr) {
   if (!args_ptr) {
     return X_E_INVALIDARG;
   }
-  if (!LiveConnected(kernel_state_)) {
-    return 0x80151802;  // X_ONLINE_E_LOGON_NOT_LOGGED_ON
-  }
+  // Building a path is local, including for a signed-in offline profile.
+  // Actual storage requests still perform their own Live connection checks.
   auto args = memory_->TranslateVirtual(args_ptr);
   const uint32_t user_index = xe::load_and_swap<uint32_t>(args);
-  const uint64_t xuid = user_index == XUserIndexNone
-                            ? xe::load_and_swap<uint64_t>(args + 0x8)
-                            : LiveXuid(kernel_state_, user_index);
+  uint64_t xuid = 0;
+  if (user_index == XUserIndexNone) {
+    xuid = xe::load_and_swap<uint64_t>(args + 0x8);
+  } else if (user_index < XUserMaxUserCount) {
+    if (const auto* profile =
+            kernel_state_->xam_state()->GetUserProfile(user_index)) {
+      xuid = profile->GetLogonXUID();
+    }
+  }
   const uint32_t facility = xe::load_and_swap<uint32_t>(args + 0x10);
   const uint32_t info_ptr = xe::load_and_swap<uint32_t>(args + 0x14);
   const uint32_t info_size = xe::load_and_swap<uint32_t>(args + 0x18);
   const uint32_t name_ptr = xe::load_and_swap<uint32_t>(args + 0x1C);
   const uint32_t path_ptr = xe::load_and_swap<uint32_t>(args + 0x20);
   const uint32_t length_ptr = xe::load_and_swap<uint32_t>(args + 0x24);
-  if (!xuid || !length_ptr) {
+  if ((!xuid && facility != xam::kTitleFacility) || !length_ptr) {
     return X_E_INVALIDARG;
   }
   // A game clip's info is its leaderboard ID.

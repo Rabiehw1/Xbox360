@@ -511,6 +511,10 @@ class Memory {
 #if XE_PLATFORM_WIN32
   // Caller must have quiesced every device and dispatcher. Read into a
   // fresh Memory before installing devices, never over the running machine.
+  bool SupportsSnapshot() const {
+    return mapping_ && mmio_handler_ && virtual_membase_ &&
+           !user_page_table_ && !user_virtual_membase();
+  }
   bool WriteSnapshot(std::ostream& out);
   bool InitializeFromSnapshot(std::istream& in);
   // Only for an isolated boot after module setup and before dispatch.
