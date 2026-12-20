@@ -31,6 +31,7 @@ class DiscZarchiveEntry : public Entry {
                                                    const std::string_view name);
 
   MappedMemory* mmap() const { return nullptr; }
+  uint32_t first_disc_sector() const override { return sector_; }
   size_t data_offset() const { return data_offset_; }
   size_t data_size() const { return data_size_; }
 
@@ -48,6 +49,7 @@ class DiscZarchiveEntry : public Entry {
   bool DeleteEntryInternal(Entry* entry) override;
 
   uint32_t handle_;
+  uint32_t sector_ = 0;
   size_t data_offset_;
   size_t data_size_;
 };

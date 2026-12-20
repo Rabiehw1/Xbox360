@@ -724,7 +724,8 @@ X_STATUS XObject::SignalAndWait(XObject* signal_object, XObject* wait_object,
 X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
                                uint32_t wait_type, uint32_t wait_reason,
                                uint32_t processor_mode, uint32_t alertable,
-                               uint64_t* opt_timeout) {
+                               uint64_t* opt_timeout, uint32_t resume_pc,
+                               const SingleWaitSnapshot* restored) {
   static constexpr uint32_t kMaxWaitHandles = 64;
   xe::threading::WaitHandle* wait_handles[kMaxWaitHandles];
   // Both the handle array and the stand-in pool are sized for this.
@@ -751,6 +752,8 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
                                              Clock::ScaleGuestDurationMillis(
                                                  TimeoutTicksToMs(*opt_timeout))
                                        : 0;
+    if (restored && restored->timed)
+      deadline_ms = Clock::QueryHostUptimeMillis() + restored->remaining_ms;
     auto* self = XThread::GetCurrentThread();
     // A kernel APC leaves the wait, runs and the wait starts over.
     while (true) {
@@ -760,6 +763,7 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
       uint32_t handle_ids[kMaxWaitHandles];
       for (size_t i = 0; i < count; ++i) {
         entry_pulse_epochs[i] = objects[i]->cooperative_pulse_epoch();
+        if (restored && restored->targets[i].pulsed) --entry_pulse_epochs[i];
         handle_ids[i] = objects[i]->handle();
       }
       // A multi-wait registers no single wait object, so this is the only
@@ -783,6 +787,12 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
             wait_type ? XThread::CooperativeWaitKind::kMultiAny
                       : XThread::CooperativeWaitKind::kMultiAll,
             handle_ids, count, gateable_set ? objects : nullptr);
+        auto& links = self->scheduler_links();
+        links.wait_resume_pc = resume_pc;
+        links.wait_reason = wait_reason;
+        links.wait_mode = processor_mode;
+        links.multi_objects = objects;
+        links.multi_epochs = entry_pulse_epochs;
       }
       X_STATUS status = CooperativeWait(
           scheduler, self, kthread, nullptr, alertable != 0, deadline_ms,
@@ -853,6 +863,13 @@ X_STATUS XObject::WaitMultiple(uint32_t count, XObject** objects,
                 return X_STATUS_ABANDONED_WAIT_0;
             }
           });
+      restored = nullptr;
+      if (self) {
+        auto& links = self->scheduler_links();
+        links.wait_resume_pc = 0;
+        links.multi_objects = nullptr;
+        links.multi_epochs = nullptr;
+      }
       if (status != X_STATUS_KERNEL_APC) {
         StopForSuspendOnWaitExit(self);
         return status;

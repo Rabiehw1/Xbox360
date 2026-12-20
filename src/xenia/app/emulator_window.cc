@@ -935,7 +935,13 @@ void EmulatorWindow::OnEmulatorInitialized() {
            ->GetAccountCount()) {
     // Don't cover the startup movies or block the presenter with a modal.
     if (!cvars::target.empty() && !xe::IsUnattended()) {
-      profile_prompt_pending_ = true;
+      // An empty Arcadia install needs a signed-in offline player before
+      // the title checks for a save device. Never adopt existing data here.
+      if (!launched_by_arcadia_ || emulator_->HasDataToMigrate() ||
+          !emulator_->kernel_state()->xam_state()->profile_manager()
+               ->CreateProfile("Player", /*autologin=*/true)) {
+        profile_prompt_pending_ = true;
+      }
     } else {
       ShowNoProfilePrompt();
     }

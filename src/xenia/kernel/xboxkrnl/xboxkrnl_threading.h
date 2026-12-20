@@ -27,7 +27,8 @@ uint32_t xeNtClearEvent(uint32_t handle);
 uint32_t xeNtWaitForMultipleObjectsEx(uint32_t count, xe::be<uint32_t>* handles,
                                       uint32_t wait_type, uint32_t wait_mode,
                                       uint32_t alertable,
-                                      uint64_t* timeout_ptr);
+                                      uint64_t* timeout_ptr,
+                                      uint32_t resume_pc = 0);
 
 uint32_t xeKeWaitForSingleObject(void* object_ptr, uint32_t wait_reason,
                                  uint32_t processor_mode, uint32_t alertable,

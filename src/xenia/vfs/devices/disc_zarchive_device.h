@@ -50,6 +50,7 @@ class DiscZarchiveDevice : public Device {
   ZArchiveReader* reader() const { return reader_.get(); }
 
  private:
+  uint64_t next_sector_ = 1;
   bool ReadAllEntries(const std::string& path, DiscZarchiveEntry* node,
                       DiscZarchiveEntry* parent);
 

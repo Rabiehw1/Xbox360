@@ -2,6 +2,7 @@
 #pragma once
 
 #include <optional>
+#include <vector>
 
 #include "xenia/cpu/ppc/register_image.h"
 
@@ -18,6 +19,11 @@ struct SingleWaitSnapshot {
   bool pulsed;
   // A delay has no dispatcher object. remaining_ms is already host-scaled.
   bool delay = false;
+  struct Target {
+    uint32_t handle, address, pulsed;
+  };
+  bool all = false;
+  std::vector<Target> targets{};
 };
 
 struct ThreadRegisterSnapshot {

@@ -26,6 +26,11 @@ inline bool WriteThreadRecords(std::ostream& out,
                       !w.timed || w.remaining_ms > UINT32_MAX)) return false;
       meta[1] = (w.delay ? 16u : 1u) | (uint32_t(w.timed) << 1) |
                 (uint32_t(w.alertable) << 2) | (uint32_t(w.pulsed) << 3);
+      if (!w.targets.empty()) {
+        if (w.targets.size() > 64 || w.delay || w.handle || w.object_address ||
+            w.pulsed) return false;
+        meta[1] |= w.all ? 64u : 32u;
+      }
       meta[2] = w.handle;
       meta[3] = w.object_address;
       meta[4] = w.reason;
@@ -36,6 +41,15 @@ inline bool WriteThreadRecords(std::ostream& out,
     if (!out.write(reinterpret_cast<const char*>(meta), sizeof(meta)) ||
         !out.write(reinterpret_cast<const char*>(record.registers.data()),
                    record.registers.size())) return false;
+    if (record.wait && !record.wait->targets.empty()) {
+      uint32_t count = uint32_t(record.wait->targets.size());
+      if (!out.write(reinterpret_cast<const char*>(&count), sizeof(count)))
+        return false;
+      for (const auto& t : record.wait->targets) {
+        if (!t.handle || t.pulsed > 1 ||
+            !out.write(reinterpret_cast<const char*>(&t), sizeof(t))) return false;
+      }
+    }
   }
   return true;
 }
@@ -54,7 +68,7 @@ inline bool ReadThreadRecords(std::istream& in,
     if (!in.read(reinterpret_cast<char*>(meta), sizeof(meta)) ||
         !in.read(reinterpret_cast<char*>(record.registers.data()),
                  record.registers.size()) ||
-        !ids.insert(meta[0]).second || meta[1] > 31) return false;
+        !ids.insert(meta[0]).second || meta[1] > 95) return false;
     record.thread_id = meta[0];
     cpu::ppc::PPCContext check{};
     check.thread_id = meta[0];
@@ -70,6 +84,21 @@ inline bool ReadThreadRecords(std::istream& in,
       record.wait = SingleWaitSnapshot{meta[2], meta[3], meta[4], meta[5], ms,
                                        bool(meta[1] & 2), bool(meta[1] & 4),
                                        bool(meta[1] & 8), delay};
+      if (meta[1] & 96) {
+        uint32_t count;
+        if (delay || (meta[1] & 8) || meta[2] || meta[3] ||
+            !in.read(reinterpret_cast<char*>(&count), sizeof(count)) ||
+            !count || count > 64) return false;
+        record.wait->all = (meta[1] & 64) != 0;
+        record.wait->targets.resize(count);
+        std::unordered_set<uint32_t> seen;
+        for (auto& t : record.wait->targets) {
+          if (!in.read(reinterpret_cast<char*>(&t), sizeof(t)) ||
+              !t.handle || t.pulsed > 1 ||
+              (record.wait->all && (t.pulsed || !seen.insert(t.handle).second)))
+            return false;
+        }
+      }
     } else {
       for (size_t j = 1; j < 8; ++j) if (meta[j]) return false;
     }

@@ -748,10 +748,23 @@ bool XThread::PrepareContinuation(const ThreadRegisterSnapshot& record) {
   object_ref<XObject> target;
   if (record.wait && !record.wait->delay) {
     auto& w = *record.wait;
-    target = kernel_state()->object_table()->LookupObject<XObject>(w.handle);
-    if (!target || target->guest_object() != w.object_address ||
-        w.remaining_ms > UINT64_MAX - Clock::QueryHostUptimeMillis())
-      return false;
+    if (w.remaining_ms > UINT64_MAX - Clock::QueryHostUptimeMillis() ||
+        w.targets.size() > 64) return false;
+    auto* table = kernel_state()->object_table();
+    if (w.targets.empty()) {
+      target = table->LookupObject<XObject>(w.handle);
+      if (!target || target->guest_object() != w.object_address) return false;
+    } else {
+      for (auto& item : w.targets) {
+        auto obj = table->LookupObject<XObject>(item.handle);
+        if (!obj || obj->guest_object() != item.address) return false;
+        if (w.all) {
+          for (const auto& other : restored_targets_)
+            if (other.get() == obj.get()) return false;
+        }
+        restored_targets_.push_back(std::move(obj));
+      }
+    }
   }
   if (!cpu::ppc::RegisterImage::Restore(record.registers, *context, restored_pc_))
     return false;
@@ -772,6 +785,14 @@ void XThread::FinishRestoredWait() {
   if (w.delay) {
     status = Delay(w.mode, w.alertable, 0, restored_pc_, &w);
     xboxkrnl::xeProcessKernelApcs(ctx);
+  } else if (!w.targets.empty()) {
+    XObject* objects[64];
+    for (size_t i = 0; i < restored_targets_.size(); ++i)
+      objects[i] = restored_targets_[i].get();
+    status = XObject::WaitMultiple(uint32_t(w.targets.size()), objects,
+                                   w.all ? 0 : 1, w.reason, w.mode, w.alertable,
+                                   nullptr, restored_pc_, &w);
+    restored_targets_.clear();
   } else {
     status = restored_target_->Wait(w.reason, w.mode, w.alertable, nullptr,
                                     true, restored_pc_, &w);

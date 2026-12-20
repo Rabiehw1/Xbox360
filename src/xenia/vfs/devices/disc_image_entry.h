@@ -32,6 +32,7 @@ class DiscImageEntry : public Entry {
                                                 MappedMemory* mmap);
 
   MappedMemory* mmap() const { return mmap_; }
+  uint32_t first_disc_sector() const override { return sector_; }
   size_t data_offset() const { return data_offset_; }
   size_t data_size() const { return data_size_; }
 
@@ -48,6 +49,7 @@ class DiscImageEntry : public Entry {
   bool DeleteEntryInternal(Entry* entry) override;
 
   MappedMemory* mmap_;
+  uint32_t sector_ = 0;
   size_t data_offset_;
   size_t data_size_;
 };
