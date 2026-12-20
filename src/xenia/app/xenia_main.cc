@@ -21,6 +21,7 @@
 #include <fstream>
 #include <cstdlib>
 #include "xenia/memory.h"
+#include "xenia/machine_image.h"
 #include "xenia/base/opening.h"
 #include "xenia/app/game_menu_settings.h"
 #include "xenia/base/assert.h"
@@ -441,6 +442,28 @@ std::vector<std::unique_ptr<hid::InputDriver>> EmulatorApp::CreateInputDrivers(
 }
 
 bool EmulatorApp::PrintInformation() {
+  if (std::getenv("WATERNOOSE_TEST_IMAGE") && cvars::list_settings) {
+    xe::state::Identity expected{};
+    std::ifstream ref("validation.identity", std::ios::binary);
+    if (!ref.read(reinterpret_cast<char*>(&expected), sizeof(expected))) std::exit(30);
+    std::ifstream in;
+    if (!xe::state::Open("validation.wns", expected, in)) std::exit(31);
+    auto image = std::make_unique<xe::state::MachineImage>();
+    if (!image->Read(in)) std::exit(32);
+    Memory machine;
+    if (!machine.InitializeFromSnapshot(in) || in.peek() != EOF) std::exit(33);
+    std::ofstream report("validation.report");
+    report << "threads=" << image->threads.size()
+           << " objects=" << image->objects.objects.size()
+           << " edram=" << image->graphics.edram.size() << std::endl;
+    for (auto& o : image->objects.objects) {
+      report << o.type << " handles=" << o.handles.size()
+             << " flags=" << o.flags << " waiters=" << o.waiters.size()
+             << " words=" << o.payload.size() << '\n';
+    }
+    report.close();
+    std::exit(0);
+  }
   if (auto* operation = std::getenv("WATERNOOSE_TEST_BACKING"); operation && cvars::list_settings) {
     constexpr uint32_t addr = 0x90010000;
     constexpr uint32_t phys = 0x1000000;

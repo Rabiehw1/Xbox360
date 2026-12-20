@@ -145,6 +145,7 @@
 #include "xenia/kernel/guest_scheduler.h"
 #include <sstream>
 #include "xenia/kernel/thread_snapshot_io.h"
+#include "xenia/machine_image.h"
 #include "xenia/memory.h"
 #include <future>
 #include "xenia/kernel/title_id_utils.h"
@@ -2102,47 +2103,27 @@ void EmulatorWindow::PauseGuest() {
   if (!kernel_state || !paused_threads_.empty()) {
     return;
   }
-  auto* cp = emulator_->graphics_system()->command_processor();
-  auto result = std::make_shared<std::promise<bool>>();
-  auto future = result->get_future();
-  cp->CallInThread([cp, result, kernel_state] {
-    std::vector<kernel::ThreadRegisterSnapshot> diagnostic;
-    auto* machine = kernel_state->emulator();
-    bool attempted = false, complete = false;
-    for (unsigned retry = 0; retry < 12 && !attempted; ++retry) {
-      complete = kernel_state->guest_scheduler()->CaptureGuestRegisters(
-          std::chrono::milliseconds(300), diagnostic, [&](const auto& threads) {
-            attempted = true;
-            auto graphics = std::make_unique<gpu::CommandProcessor::GraphicsImage>();
-            apu::AudioSystem::AudioImage audio{};
-            bool sound = machine->audio_system()->CaptureAudio(audio);
-            bool gpu_ok = cp->CaptureGraphics(*graphics);
-            XELOGI("State GPU={} edram={} audio={} callbacks={}", gpu_ok,
-                   graphics->edram.size(), sound, audio.slots[0].occupied);
-            std::stringstream stream;
-            std::vector<kernel::ThreadRegisterSnapshot> decoded;
-            if (!kernel::WriteThreadRecords(stream, threads) ||
-                !kernel::ReadThreadRecords(stream, decoded) ||
-                decoded.size() != threads.size()) return false;
-            std::array<unsigned, 32> types{};
-            for (auto& obj : kernel_state->object_table()->GetAllObjects()) {
-              if (unsigned(obj->type()) < types.size()) ++types[unsigned(obj->type())];
-            }
-            for (unsigned i = 0; i < types.size(); ++i) {
-              if (types[i]) XELOGI("State object type={} count={}", i, types[i]);
-            }
-            std::ostringstream ram;
-            bool saved = machine->memory()->WriteSnapshot(ram);
-            XELOGI("State memory={} bytes={}", saved, int64_t(ram.tellp()));
-            return gpu_ok && sound && saved;
-          });
-      if (!attempted) std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  if (std::getenv("WATERNOOSE_TEST_IMAGE")) {
+    auto* cp = emulator_->graphics_system()->command_processor();
+    auto result = std::make_shared<std::promise<bool>>();
+    auto future = result->get_future();
+    cp->CallInThread([cp, result, kernel_state] {
+      auto& machine = *kernel_state->emulator();
+      auto id = xe::state::CurrentIdentity(machine);
+      const auto path = machine.storage_root() / "validation.wns";
+      bool ok = xe::state::CaptureToFile(machine, *cp, path);
+      if (ok) {
+        std::ofstream test(machine.storage_root() / "validation.identity",
+                           std::ios::binary);
+        test.write(reinterpret_cast<const char*>(&id), sizeof(id));
+        ok = bool(test);
+      }
+      XELOGI("State file capture={}", ok);
+      result->set_value(ok);
+    });
+    if (future.wait_for(std::chrono::seconds(15)) != std::future_status::ready) {
+      XELOGW("State capture timeout");
     }
-    XELOGI("CPU snapshot complete={} records={}", complete, diagnostic.size());
-    result->set_value(complete);
-  });
-  if (future.wait_for(std::chrono::seconds(12)) != std::future_status::ready) {
-    XELOGW("State capture timeout");
   }
   // The game's own suspend, counted per thread, so a thread the game
   // suspended stays suspended after the menu resumes it. Host threads (the
