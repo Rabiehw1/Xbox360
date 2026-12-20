@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include "xenia/gpu/edram_image.h"
 #include "xenia/gpu/vulkan/vulkan_render_target_cache.h"
 
 #include <cstddef>
@@ -4906,15 +4907,11 @@ bool VulkanRenderTargetCache::DirectResolveRenderTargets(
 
 bool VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
                                                    size_t size_bytes) {
-  if (IsDrawResolutionScaled()) {
-    // Scaled EDRAM has no 1:1 mapping to a guest snapshot.
-    return false;
-  }
-  if (size_bytes != edram_size_bytes()) {
+  if (size_bytes != CheckpointBytes()) {
     XELOGE(
         "VulkanRenderTargetCache: EDRAM snapshot of {} bytes doesn't match the "
         "{} byte EDRAM, check the edram_tile_count it was recorded with",
-        size_bytes, edram_size_bytes());
+        size_bytes, CheckpointBytes());
     return false;
   }
 
@@ -4925,7 +4922,7 @@ bool VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
 
   if (edram_snapshot_restore_buffer_ == VK_NULL_HANDLE) {
     if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(
-            vulkan_device, edram_size_bytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+            vulkan_device, CheckpointBytes(), VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
             ui::vulkan::util::MemoryPurpose::kUpload,
             edram_snapshot_restore_buffer_,
             edram_snapshot_restore_buffer_memory_)) {
@@ -4958,28 +4955,11 @@ bool VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
   uint32_t pitch_tiles = full_edram_render_target->key().pitch_tiles_at_32bpp;
   uint32_t tile_rows = edram_tile_count() / pitch_tiles;
   assert_true(pitch_tiles * tile_rows == edram_tile_count());
-  // Tightly packed, so the row pitch is the full image width.
-  uint32_t row_pitch =
-      sizeof(uint32_t) * xenos::kEdramTileWidthSamples * pitch_tiles;
-  const uint8_t* snapshot_sample_row =
-      reinterpret_cast<const uint8_t*>(snapshot);
-  for (uint32_t y_tile = 0; y_tile < tile_rows; ++y_tile) {
-    uint8_t* tile_row_origin =
-        reinterpret_cast<uint8_t*>(upload_mapping) +
-        xenos::kEdramTileHeightSamples * y_tile * row_pitch;
-    for (uint32_t x_tile = 0; x_tile < pitch_tiles; ++x_tile) {
-      uint8_t* upload_sample_row =
-          tile_row_origin +
-          sizeof(uint32_t) * xenos::kEdramTileWidthSamples * x_tile;
-      for (uint32_t sample_row = 0; sample_row < xenos::kEdramTileHeightSamples;
-           ++sample_row) {
-        std::memcpy(upload_sample_row, snapshot_sample_row,
-                    sizeof(uint32_t) * xenos::kEdramTileWidthSamples);
-        snapshot_sample_row += sizeof(uint32_t) * xenos::kEdramTileWidthSamples;
-        upload_sample_row += row_pitch;
-      }
-    }
-  }
+  const uint32_t tile_width = xenos::kEdramTileWidthSamples * draw_resolution_scale_x();
+  const uint32_t tile_height = xenos::kEdramTileHeightSamples * draw_resolution_scale_y();
+  checkpoint::Untile(static_cast<const uint8_t*>(snapshot),
+                     static_cast<uint8_t*>(upload_mapping), pitch_tiles,
+                     tile_rows, tile_width, tile_height);
   dfn.vkUnmapMemory(device, edram_snapshot_restore_buffer_memory_);
 
   command_processor_.PushImageMemoryBarrier(
@@ -4997,8 +4977,8 @@ bool VulkanRenderTargetCache::RestoreEdramSnapshot(const void* snapshot,
 
   VkBufferImageCopy copy_region;
   copy_region.bufferOffset = 0;
-  copy_region.bufferRowLength = xenos::kEdramTileWidthSamples * pitch_tiles;
-  copy_region.bufferImageHeight = xenos::kEdramTileHeightSamples * tile_rows;
+  copy_region.bufferRowLength = tile_width * pitch_tiles;
+  copy_region.bufferImageHeight = tile_height * tile_rows;
   copy_region.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
   copy_region.imageSubresource.mipLevel = 0;
   copy_region.imageSubresource.baseArrayLayer = 0;
@@ -5022,7 +5002,7 @@ void VulkanRenderTargetCache::DumpAllRenderTargetsToEdram() {
 bool VulkanRenderTargetCache::BeginEdramSnapshotReadback() {
   if (edram_snapshot_download_buffer_ == VK_NULL_HANDLE) {
     if (!ui::vulkan::util::CreateDedicatedAllocationBuffer(
-            command_processor_.GetVulkanDevice(), edram_size_bytes(),
+            command_processor_.GetVulkanDevice(), CheckpointBytes(),
             VK_BUFFER_USAGE_TRANSFER_DST_BIT,
             ui::vulkan::util::MemoryPurpose::kReadback,
             edram_snapshot_download_buffer_,
@@ -5040,7 +5020,7 @@ bool VulkanRenderTargetCache::BeginEdramSnapshotReadback() {
   VkBufferCopy copy_region;
   copy_region.srcOffset = 0;
   copy_region.dstOffset = 0;
-  copy_region.size = edram_size_bytes();
+  copy_region.size = CheckpointBytes();
   command_processor_.deferred_command_buffer().CmdVkCopyBuffer(
       edram_buffer_, edram_snapshot_download_buffer_, 1, &copy_region);
 

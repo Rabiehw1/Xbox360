@@ -1665,9 +1665,10 @@ void Emulator::RelaunchTitle(const std::string& host_path,
 namespace {
 std::filesystem::path CheckpointSlot(Emulator& emulator) {
   const auto id = state::CurrentIdentity(emulator);
-  if (!id.title || !id.executable) return {};
+  if (!id.title || !id.executable || !(id.version >> 32)) return {};
   return emulator.storage_root() / "states" / fmt::format("{:08X}", id.title) /
-         fmt::format("{:016X}-{:016X}.wns", id.profile, id.executable);
+         fmt::format("{:016X}-{:016X}-{:08X}.wns", id.profile, id.executable,
+                     id.version >> 32);
 }
 
 // A queued request may be cancelled if the GPU has stopped servicing work.
@@ -1738,7 +1739,7 @@ bool Emulator::RequestCheckpoint(bool load, std::function<void(bool)> completion
             std::ifstream file;
             auto image = std::make_unique<state::MachineImage>();
             if (state::Open(slot, state::CurrentIdentity(*this), file) &&
-                image->Read(file)) {
+                image->Read(file, graphics_system_->command_processor()->CheckpointLayout())) {
               file.close();
               image.reset();
               checkpoint_restored_ = false;

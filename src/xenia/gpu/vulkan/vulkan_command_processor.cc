@@ -7,6 +7,7 @@
  ******************************************************************************
  */
 
+#include "xenia/gpu/edram_image.h"
 #include "xenia/gpu/vulkan/vulkan_command_processor.h"
 
 #include <cstdarg>
@@ -5595,19 +5596,24 @@ void VulkanCommandProcessor::InitializeTrace() {
   }
 }
 
+uint32_t VulkanCommandProcessor::CheckpointLayout() const {
+  if (!render_target_cache_) return 0;
+  const auto& cache = *render_target_cache_;
+  return checkpoint::Layout(cache.edram_tile_count(), cache.draw_resolution_scale_x(),
+                            cache.draw_resolution_scale_y());
+}
+
 bool VulkanCommandProcessor::UploadEdram(const std::vector<uint8_t>& data) {
-  return !render_target_cache_->IsDrawResolutionScaled() &&
-         data.size() == render_target_cache_->edram_size_bytes() &&
+  return data.size() == render_target_cache_->CheckpointBytes() &&
          BeginSubmission(true) &&
          render_target_cache_->RestoreEdramSnapshot(data.data(), data.size()) &&
          AwaitAllQueueOperationsCompletion();
 }
 
 bool VulkanCommandProcessor::CaptureEdram(std::vector<uint8_t>& out) {
-  if (render_target_cache_->IsDrawResolutionScaled()) return false;
-  std::vector<uint8_t> bytes(render_target_cache_->edram_size_bytes());
+  std::vector<uint8_t> bytes(render_target_cache_->CheckpointBytes());
   if (!BeginSubmission(true) ||
-      !render_target_cache_->InitializeTraceSubmitDownloads()) return false;
+      !render_target_cache_->BeginEdramCapture()) return false;
   if (!render_target_cache_->FinishEdramCapture(
           bytes, AwaitAllQueueOperationsCompletion())) return false;
   out.swap(bytes);

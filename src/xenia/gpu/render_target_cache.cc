@@ -1833,8 +1833,9 @@ void RenderTargetCache::InitializeTraceCompleteDownloads() {
 }
 
 bool RenderTargetCache::FinishEdramCapture(std::vector<uint8_t>& out, bool ready) {
-  const void* data = ready ? MapEdramSnapshotReadback() : nullptr;
-  if (data) std::memcpy(out.data(), data, edram_size_bytes());
+  const void* data = ready && out.size() == CheckpointBytes()
+                         ? MapEdramSnapshotReadback() : nullptr;
+  if (data) std::memcpy(out.data(), data, out.size());
   EndEdramSnapshotReadback();
   return data != nullptr;
 }
