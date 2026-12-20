@@ -162,6 +162,8 @@ class EmulatorWindow {
   // Tells the user which XeFu file an original Xbox game was missing and where
   // to put it.
   void ShowMissingXeFuFile(const std::string& file);
+  // Tells the user a game's executable is still encrypted and how to run it.
+  void ShowEncryptedModule(const std::string& module_name);
 
   // Helper methods for updating cvars from config dialogs.
   void UpdateAntiAliasingCvar(gpu::CommandProcessor::SwapPostEffect effect);

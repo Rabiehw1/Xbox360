@@ -187,7 +187,9 @@ X_STATUS UserModule::LoadFromMemory(const void* addr, const size_t length) {
     }
 
     if (!xex_module->Load(name_, path_, addr, length)) {
-      return X_STATUS_UNSUCCESSFUL;
+      // Lets the launch tell an encrypted game apart from a missing file.
+      return xex_module->needs_player_key() ? X_STATUS_INVALID_IMAGE_FORMAT
+                                            : X_STATUS_UNSUCCESSFUL;
     }
     processor_module_ = xex_module.get();
     if (!processor->AddModule(std::move(xex_module))) {

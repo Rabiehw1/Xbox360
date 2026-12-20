@@ -261,6 +261,10 @@ class XexModule : public xe::cpu::Module {
   // Whether its code has an mfvscr, the only instruction that reads VSCR[SAT].
   bool ReadsVscr() const;
 
+  // Whether Load failed because the image is encrypted and keys.txt has no
+  // key to decrypt it with.
+  bool needs_player_key() const { return needs_player_key_; }
+
   bool is_patch() const {
     assert_not_null(xex_header());
     if (!xex_header()) {
@@ -334,6 +338,7 @@ class XexModule : public xe::cpu::Module {
   bool image_allocated_ = false;  // Image memory at base_address_ is ours?
 
   bool loaded_ = false;         // Loaded into memory?
+  bool needs_player_key_ = false;
   bool finished_load_ = false;  // PE/imports/symbols/etc all loaded?
 
   uint32_t base_address_ = 0;

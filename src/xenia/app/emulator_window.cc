@@ -2545,6 +2545,9 @@ void EmulatorWindow::OnLaunchFailed() {
   if (const std::string missing_xefu_file = emulator_->TakeMissingXeFuFile();
       !missing_xefu_file.empty()) {
     ShowMissingXeFuFile(missing_xefu_file);
+  } else if (const std::string module = emulator_->TakeEncryptedModule();
+             !module.empty()) {
+    ShowEncryptedModule(module);
   } else {
     ShowWindowMessage(window_.get(), _("Title Launch Failed!"),
                       _("Failed to launch title.\n\nCheck xenia.log for "
@@ -2562,6 +2565,16 @@ void EmulatorWindow::ShowMissingXeFuFile(const std::string& file) {
       wxString::FromUTF8(file),
       wxString::FromUTF8(xe::path_to_utf8(emulator_->xefu_path())));
   ShowWindowMessage(window_.get(), _("XeFu not found"), message,
+                    wxICON_WARNING);
+}
+
+void EmulatorWindow::ShowEncryptedModule(const std::string& module_name) {
+  const wxString message = wxString::Format(
+      _("This game can't start because %s on its disc is still encrypted.\n\n"
+        "Decrypt the game's executables first, or add your own "
+        "xex2_retail_key to keys.txt (see the README)."),
+      wxString::FromUTF8(module_name));
+  ShowWindowMessage(window_.get(), _("Game is encrypted"), message,
                     wxICON_WARNING);
 }
 

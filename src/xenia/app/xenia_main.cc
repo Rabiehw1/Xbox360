@@ -770,6 +770,13 @@ void EmulatorApp::EmulatorThread() {
       app_context().RequestDeferredQuit();
       return;
     }
+    if (const std::string module = emulator_->TakeEncryptedModule();
+        !module.empty()) {
+      app_context().CallInUIThreadSynchronous(
+          [this, &module]() { emulator_window_->ShowEncryptedModule(module); });
+      app_context().RequestDeferredQuit();
+      return;
+    }
     if (XFAILED(result)) {
       xe::FatalError(fmt::format("Failed to launch target: {:08X}", result));
       app_context().RequestDeferredQuit();
