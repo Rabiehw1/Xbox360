@@ -404,8 +404,8 @@ std::array<BaseHeap*, 9> Memory::SnapshotHeaps() {
 }
 
 bool Memory::WriteSnapshot(std::ostream& out) {
-  if (!mapping_ || !virtual_membase_) return false;
-  const uint32_t header[] = {1, user_page_table_, user_virtual_membase() ? 1u : 0u};
+  if (!SupportsSnapshot()) return false;
+  const uint32_t header[] = {1, 0, 0};
   if (!out.write(reinterpret_cast<const char*>(header), sizeof(header)))
     return false;
   if (!memory::WriteGuestBacking(mapping_, out)) return false;
@@ -438,7 +438,7 @@ bool Memory::InitializeFromSnapshot(std::istream& in) {
 
 bool Memory::InstallSnapshotAtBoot(std::istream& in) {
   uint32_t header[3];
-  if (!mapping_ || !mmio_handler_ || user_page_table_ || user_virtual_membase() ||
+  if (!SupportsSnapshot() ||
       !in.read(reinterpret_cast<char*>(header), sizeof(header)) ||
       header[0] != 1 || header[1] || header[2]) return false;
   void* staged = memory::ReadGuestBacking(in);

@@ -1038,8 +1038,9 @@ bool COMMAND_PROCESSOR::ExecutePacketType3_WAIT_REG_MEM(
         ReturnFromWait();
       }
       if (!worker_running_) {
-        // Short-circuited exit.
-        return false;
+        // Shutdown cancelled WAIT_REG_MEM. The packet was consumed and
+        // both ring loops stop on worker_running_. This is not a bad packet.
+        return true;
       }
     }
   } while (!matched);

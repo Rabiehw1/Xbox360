@@ -42,6 +42,7 @@ class XmaDecoder {
 
   // Called at the machine snapshot barrier with the decoder idle.
   bool CaptureImage(XmaImage& image);
+  bool AcceptsImage(const XmaImage& image) const;
   bool RestoreImage(const XmaImage& image);
   uint32_t AllocateContext();
   void ReleaseContext(uint32_t guest_ptr);
