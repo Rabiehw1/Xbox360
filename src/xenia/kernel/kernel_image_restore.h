@@ -104,6 +104,13 @@ class KernelImageRestore {
 
   bool Bind(const KernelImage& image) {
     auto existing = table_.GetAllObjects();
+    XELOGW("State: fresh objects={} snapshot={}", existing.size(), image.objects.size());
+    for (const auto& e : image.objects) {
+      if (e.type == uint32_t(Type::Thread) && e.payload.size() == 28)
+        XELOGW("State thread {:08X} guest={} main={} running={} handle={:08X} body={:08X}",
+               e.payload[0], e.payload[1], e.payload[2], e.payload[3],
+               e.handles.empty() ? 0u : e.handles.front().value, e.body);
+    }
     objects_.resize(image.objects.size());
     for (auto& obj : existing) {
       size_t i = 0;
@@ -127,7 +134,8 @@ class KernelImageRestore {
       if (objects_[i]) continue;
       objects_[i].reset(Construct(record));
       if (!objects_[i]) {
-        XELOGW("State: unhandled guest object type {}", record.type);
+        XELOGW("State: unhandled guest object type {} handle={:08X} body={:08X}",
+               record.type, record.handles.front().value, record.body);
         return false;
       }
     }
@@ -152,7 +160,10 @@ class KernelImageRestore {
       object->name_ = record.name;
       for (auto h : record.handles) {
         auto* slot = table_.LookupTableInLock(h.value);
-        if (!slot || slot->object) return false;
+        if (!slot || slot->object) {
+          XELOGW("State: bad handle {:08X}", h.value);
+          return false;
+        }
         object->Retain();
         slot->object = object;
         slot->handle_ref_count = int(h.references);

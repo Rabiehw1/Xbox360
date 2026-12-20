@@ -449,7 +449,7 @@ bool EmulatorApp::PrintInformation() {
     std::ifstream in;
     if (!xe::state::Open("validation.wns", expected, in)) std::exit(31);
     auto image = std::make_unique<xe::state::MachineImage>();
-    if (!image->Read(in)) std::exit(32);
+    if (!image->Read(in, uint32_t(expected.version >> 32))) std::exit(32);
     Memory machine;
     if (!machine.InitializeFromSnapshot(in) || in.peek() != EOF) std::exit(33);
     std::ofstream report("validation.report");
