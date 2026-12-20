@@ -61,6 +61,15 @@ class AudioSystem {
   // Voice category volumes titles scale their voices by. Setting one marks
   // its category changed for every client. False for a category out of range.
   static constexpr uint32_t kVoiceCategoryCount = 32;
+  struct ClientImage {
+    uint32_t occupied, callback, argument, wrapped, changed;
+    uint64_t remaining_us;
+  };
+  struct AudioImage {
+    ClientImage slots[8];
+    float volumes[kVoiceCategoryCount];
+  };
+  bool CaptureAudio(AudioImage& image);
   bool SetVoiceCategoryVolume(uint32_t category, float volume);
   bool GetVoiceCategoryVolume(uint32_t category, float* out_volume);
   // The categories set since client |index| last asked, which this clears.

@@ -556,6 +556,27 @@ void CommandProcessor::SetTitleStateSuffix(std::string suffix) {
   title_state_suffix_ = std::move(suffix);
 }
 
+bool CommandProcessor::CaptureGraphics(GraphicsImage& out) {
+  if (!kernel::XThread::IsInThread(worker_thread_.get()) || HasPendingFunctions() ||
+      !AwaitGuestMemoryWrites(0, 1u << 29)) return false;
+  PerformCompletedHeldSignals();
+  if (!held_guest_signals_.empty() || !CaptureEdram(out.edram)) return false;
+  std::memcpy(out.registers, register_file_->values, sizeof(out.registers));
+  std::memcpy(out.gamma, gamma_ramp_256_entry_table_, sizeof(out.gamma));
+  std::memcpy(out.pwl, gamma_ramp_pwl_rgb_, sizeof(out.pwl));
+  out.component = gamma_ramp_rw_component_;
+  out.counter = counter_;
+  out.base = primary_buffer_ptr_;
+  out.size = primary_buffer_size_;
+  out.read = read_ptr_index_;
+  out.write = write_ptr_index_.load();
+  out.frequency = read_ptr_update_freq_;
+  out.writeback = read_ptr_writeback_ptr_;
+  out.select = bin_select_;
+  out.mask = bin_mask_;
+  return true;
+}
+
 void CommandProcessor::WorkerThreadMain() {
   if (!SetupContext()) {
     xe::FatalError("Unable to setup command processor internal state");

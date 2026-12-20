@@ -21,6 +21,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "xenia/base/snapshot_gate.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/threading.h"
 #include "xenia/kernel/dispatch_barrier.h"
@@ -62,7 +63,9 @@ class GuestScheduler {
   // A CPU-only capture. Require a translated block boundary or a direct
   // guest wait export with a known continuation. Leave out unchanged on failure.
   bool CaptureGuestRegisters(std::chrono::milliseconds timeout,
-                             std::vector<ThreadRegisterSnapshot>& out);
+                             std::vector<ThreadRegisterSnapshot>& out,
+                             const std::function<bool(const std::vector<
+                                 ThreadRegisterSnapshot>&)>& visit = {});
 
   // Logs at debug level what each CPU runs and each parked fiber waits on, so
   // the log ends with the state the title was stopped in. No-op unless
@@ -393,6 +396,9 @@ class GuestScheduler {
 
   // Heap-owned, deleted by the worker after running.
   struct BlockingCall {
+    // Include queue time, delayed calls, worker handoff and destruction of
+    // the captured file/thread references, even when shutdown cancels a call.
+    SnapshotGate::Activity active;
     std::function<void()> fn;
     // Raw host ticks when queued, for the I/O wait-time counter.
     uint64_t queued_ns = 0;

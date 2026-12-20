@@ -1,6 +1,7 @@
 // Standalone Windows test: c++ -std=c++20 -Isrc tools/dispatch_barrier_test.cc
 #include "xenia/kernel/dispatch_barrier.h"
 
+#include "xenia/base/snapshot_gate.h"
 #include <array>
 #include <cstdio>
 #include <cstdlib>
@@ -14,6 +15,30 @@ static void Check(bool ok) {
 }
 
 int main() {
+  {
+    xe::SnapshotGate::Activity posted;
+    xe::SnapshotGate::Activity nested;
+    Check(!xe::SnapshotGate::Stop{});
+  }
+  std::atomic<unsigned> starting{0}, finished{0};
+  std::array<std::thread, 8> workers;
+  {
+    xe::SnapshotGate::Stop frozen;
+    Check(bool(frozen));
+    Check(!xe::SnapshotGate::Stop{});
+    for (auto& w : workers) w = std::thread([&] {
+      ++starting;
+      xe::SnapshotGate::Activity activity;
+      ++finished;
+    });
+    while (starting != workers.size()) std::this_thread::yield();
+    std::this_thread::sleep_for(10ms);
+    Check(!finished);
+  }
+  for (auto& w : workers) w.join();
+  Check(finished == workers.size());
+  Check(bool(xe::SnapshotGate::Stop{}));
+  std::puts("PASS: pending work, nested activity and 8 blocked writers");
   DispatchBarrier group(6);
   std::array<std::atomic<unsigned>, 6> counts{};
   std::atomic<bool> stop{false};

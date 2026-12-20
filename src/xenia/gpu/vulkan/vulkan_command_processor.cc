@@ -5595,6 +5595,17 @@ void VulkanCommandProcessor::InitializeTrace() {
   }
 }
 
+bool VulkanCommandProcessor::CaptureEdram(std::vector<uint8_t>& out) {
+  if (render_target_cache_->IsDrawResolutionScaled()) return false;
+  std::vector<uint8_t> bytes(render_target_cache_->edram_size_bytes());
+  if (!BeginSubmission(true) ||
+      !render_target_cache_->InitializeTraceSubmitDownloads()) return false;
+  if (!render_target_cache_->FinishEdramCapture(
+          bytes, AwaitAllQueueOperationsCompletion())) return false;
+  out.swap(bytes);
+  return true;
+}
+
 bool VulkanCommandProcessor::DumpEdramSnapshotToFile(
     const std::filesystem::path& path) {
   if (!BeginSubmission(true)) {
