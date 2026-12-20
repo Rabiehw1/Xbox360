@@ -359,12 +359,14 @@ bool GuestScheduler::CaptureGuestRegisters(
       }
       uint32_t pc = context->parked_guest_pc;
       std::optional<SingleWaitSnapshot> pending;
-      if (links.blocked) {
+      if (links.parked_in_wait || links.blocked) {
         auto* target = thread->cooperative_wait_object();
         const bool delay =
             links.wait_kind == uint8_t(XThread::CooperativeWaitKind::kDelay) &&
             !links.wait_handle_count && links.wait_deadline_ms;
-        if (!links.wait_resume_pc || !links.wait_interruptible ||
+        if (!links.parked_in_wait || links.suspend_unwait ||
+            links.suspend_poll_first || !links.wait_resume_pc ||
+            !links.wait_interruptible ||
             (!delay && (!links.object_wait || !target ||
                         links.wait_handle_count != 1 ||
                         links.wait_kind != uint8_t(XThread::CooperativeWaitKind::kSingle)))) {
@@ -387,6 +389,10 @@ bool GuestScheduler::CaptureGuestRegisters(
         ++waits;
       }
       if (!pc || (pc & 3) || pc == 0xBCBCBCBC) {
+        XELOGD("CPU snapshot: missing continuation {:08X} queued={} "
+               "suspended={} wait={} parked={}", thread->thread_id(),
+               links.queued, links.suspended, unsigned(links.wait_kind),
+               links.parked_in_wait);
         ++missing_pc;
         continue;
       }
@@ -1777,7 +1783,9 @@ bool GuestScheduler::BlockCurrentThread(uint64_t deadline_ms,
     cpu.has_blocked.store(true);
   }
   self->guest_object<X_KTHREAD>()->thread_state = KTHREAD_STATE_WAITING;
+  links.parked_in_wait = true;
   YieldToScheduler();
+  links.parked_in_wait = false;
   // Nothing else reads these while it runs.
   links.object_wait = false;
   links.suspend_poll_first = false;
