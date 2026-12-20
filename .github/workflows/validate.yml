@@ -52,11 +52,12 @@ jobs:
         if ($LASTEXITCODE) { throw "fetchdata failed" }
 
     - name: Compiler cache
-      uses: actions/cache@v4
+      # Reads the cache main's releases save and never saves one: branch
+      # caches can't be read from main, and each ~2.3 GB save pushes main's
+      # out of the repository's 10 GB.
+      uses: actions/cache/restore@v4
       with:
         path: ${{ env.SCCACHE_DIR }}
-        # Release objects are built with /GL, so they never match the
-        # objects of builds that turn link-time optimisation off.
         key: sccache-windows-lto-${{ github.run_id }}
         restore-keys: sccache-windows-lto-
 
@@ -74,8 +75,6 @@ jobs:
       shell: pwsh
       run: |
         sccache --show-stats
-        # Stopping the server writes its index before the cache is saved.
-        sccache --stop-server
         "{0:N2} GB in the compiler cache" -f ((Get-ChildItem $env:SCCACHE_DIR -Recurse -File |
           Measure-Object Length -Sum).Sum / 1GB)
 
