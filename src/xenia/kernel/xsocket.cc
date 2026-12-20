@@ -23,6 +23,7 @@
 #include "xenia/kernel/guest_scheduler.h"
 #include "xenia/kernel/kernel_state.h"
 #include "xenia/kernel/xam/xam_module.h"
+#include "xenia/kernel/offline_image.h"
 #include "xenia/kernel/xam/xam_xnet.h"
 #include "xenia/kernel/xevent.h"
 #include "xenia/kernel/xthread.h"
@@ -2127,6 +2128,69 @@ void XSocket::ArmXNetReady() {
 }
 
 uint32_t XSocket::GetLastWSAError() const { return last_error_; }
+
+// A title may leave an unconnected UDP listener open in single-player.
+// Only recreate an idle socket, never a live peer or pending host operation.
+bool OfflineImage::CaptureSocket(XObject& object, Words& p) {
+  auto& s = static_cast<XSocket&>(object);
+  std::unique_lock select(s.select_mutex_, std::try_to_lock);
+  std::unique_lock packets(s.incoming_packet_mutex_, std::try_to_lock);
+  if (!select || !packets || xam::XNetEnabled() || !s.udp_socket_ ||
+      s.on_xnet_ || s.af_ != XSocket::X_AF_INET ||
+      s.type_ != XSocket::X_SOCK_DGRAM || s.proto_ != XSocket::X_IPPROTO_UDP ||
+      s.selected_event_ || s.host_read_wait_ || s.host_write_wait_ ||
+      s.cooperative_io_depth_.load() || s.receive_shutdown_.load() ||
+      !s.incoming_packets_.empty() || !s.multicast_groups_.empty() ||
+      s.bound_address_ || !s.secure_ || s.title_server_) return false;
+  asio::error_code ec;
+  auto& socket = *s.udp_socket_;
+  socket.remote_endpoint(ec);
+  if (ec != asio::error::not_connected) return false;
+  asio::socket_base::reuse_address reuse;
+  asio::socket_base::broadcast broadcast;
+  socket.get_option(reuse, ec);
+  if (ec) return false;
+  socket.get_option(broadcast, ec);
+  if (ec || socket.available(ec) || ec) return false;
+  p = {s.bound_, s.bound_port_, s.guest_non_blocking_, reuse.value(),
+       broadcast.value(), s.recv_timeout_ms_, s.send_timeout_ms_,
+       s.send_buffer_size_, s.receive_buffer_size_, s.last_error_};
+  return true;
+}
+
+XObject* OfflineImage::MakeSocket(KernelState& state) {
+  return new XSocket(&state);
+}
+
+bool OfflineImage::RestoreSocket(XObject& object, const Words& p) {
+  auto& s = static_cast<XSocket&>(object);
+  if (p.size() != 10 || p[1] > UINT16_MAX || (p[1] && p[1] < 1024) ||
+      xam::XNetEnabled() || s.udp_socket_ ||
+      XFAILED(s.Initialize(XSocket::X_AF_INET, XSocket::X_SOCK_DGRAM,
+                           XSocket::X_IPPROTO_UDP))) return false;
+  asio::error_code ec;
+  auto& socket = *s.udp_socket_;
+  socket.set_option(asio::socket_base::reuse_address(p[3] != 0), ec);
+  if (ec) return false;
+  socket.set_option(asio::socket_base::broadcast(p[4] != 0), ec);
+  if (ec) return false;
+  uint32_t nonblocking = p[2];
+  if (XFAILED(s.IOControl(0x8004667E,
+                          reinterpret_cast<uint8_t*>(&nonblocking)))) return false;
+  if (p[0]) {
+    N_XSOCKADDR_IN addr{};
+    addr.sin_family = XSocket::X_AF_INET;
+    addr.sin_addr = 0;
+    addr.sin_port = uint16_t(p[1]);
+    if (XFAILED(s.Bind(&addr, sizeof(addr)))) return false;
+  }
+  s.recv_timeout_ms_ = p[5];
+  s.send_timeout_ms_ = p[6];
+  s.send_buffer_size_ = p[7];
+  s.receive_buffer_size_ = p[8];
+  s.last_error_ = p[9];
+  return true;
+}
 
 }  // namespace kernel
 }  // namespace xe

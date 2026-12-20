@@ -67,6 +67,7 @@ struct XSESSION_INFO {
 static_assert_size(XSESSION_INFO, 0x3C);
 
 class XSession : public XObject {
+  friend struct OfflineImage;
  public:
   static const Type kObjectType = Type::Session;
 
