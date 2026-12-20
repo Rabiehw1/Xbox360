@@ -201,6 +201,7 @@ class RenderTargetCache {
   void InitializeTraceCompleteDownloads();
   // Writes the trace EDRAM readback to a raw file.
   bool WriteEdramSnapshotToFile(const std::filesystem::path& path);
+  bool FinishEdramCapture(std::vector<uint8_t>& out, bool ready);
 
  protected:
   RenderTargetCache(const RegisterFile& register_file, const Memory& memory,

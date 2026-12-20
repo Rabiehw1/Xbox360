@@ -159,6 +159,17 @@ class CommandProcessor {
   void CallInThread(std::function<void()> fn);
 
   // Dumps the EDRAM contents to a raw file.
+  struct GraphicsImage {
+    uint32_t registers[RegisterFile::kRegisterCount];
+    reg::DC_LUT_30_COLOR gamma[256];
+    reg::DC_LUT_PWL_DATA pwl[128][3];
+    uint32_t component, counter, base, size, read, write, frequency, writeback;
+    uint64_t select, mask;
+    std::vector<uint8_t> edram;
+  };
+  // Invoke only on the GPU worker, between primary buffers.
+  bool CaptureGraphics(GraphicsImage& out);
+  virtual bool CaptureEdram(std::vector<uint8_t>& out) { return false; }
   virtual bool DumpEdramSnapshotToFile(const std::filesystem::path& path) {
     return false;
   }

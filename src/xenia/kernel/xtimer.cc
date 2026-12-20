@@ -13,6 +13,7 @@
 #include <mutex>
 #include <vector>
 
+#include "xenia/base/snapshot_gate.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/mutex.h"
 #include "xenia/kernel/xboxkrnl/xboxkrnl_threading.h"
@@ -150,6 +151,7 @@ X_STATUS XTimer::SetTimer(int64_t due_time, uint32_t period_ms,
   const bool periodic = period_ms != 0;
   std::function<void()> callback = [this, signal, cb_thread, cb_apc, routine,
                                     routine_arg, dpc, native, periodic]() {
+    SnapshotGate::Activity active;
     signal->Set();
     if (native) {
       // Signal the guest KTIMER. A one-shot expiry also leaves the timer

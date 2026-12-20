@@ -323,14 +323,17 @@ bool GuestScheduler::WithDispatchStopped(
 
 bool GuestScheduler::CaptureGuestRegisters(
     std::chrono::milliseconds timeout,
-    std::vector<ThreadRegisterSnapshot>& out) {
+    std::vector<ThreadRegisterSnapshot>& out,
+    const std::function<bool(const std::vector<ThreadRegisterSnapshot>&)>& visit) {
   std::vector<ThreadRegisterSnapshot> staged;
   bool captured = WithDispatchStopped(timeout, [&] {
+    SnapshotGate::Stop stop;
+    if (!stop) return false;
     auto threads = kernel_state_->RetainRegisteredThreads();
     staged.reserve(threads.size());
     size_t blocked = 0, missing_pc = 0, inactive = 0, waits = 0;
     const uint64_t now = Clock::QueryHostUptimeMillis();
-    std::lock_guard<std::mutex> guard(lock_);
+    std::unique_lock<std::mutex> guard(lock_);
     for (const auto& thread : threads) {
       if (!thread->is_guest_thread()) continue;
       auto& links = thread->scheduler_links();
@@ -401,7 +404,9 @@ bool GuestScheduler::CaptureGuestRegisters(
     }
     XELOGI("CPU snapshot: captured={} waits={} blocked={} missing_pc={} inactive={}",
            staged.size(), waits, blocked, missing_pc, inactive);
-    return !staged.empty() && !blocked && !missing_pc && !inactive;
+    guard.unlock();
+    return !staged.empty() && !blocked && !missing_pc && !inactive &&
+           (!visit || visit(staged));
   });
   if (captured) out.swap(staged);
   return captured;

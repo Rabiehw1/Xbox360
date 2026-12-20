@@ -443,6 +443,7 @@ class VulkanCommandProcessor final : public CommandProcessor {
   bool IssueCopy() override;
 
   void InitializeTrace() override;
+  bool CaptureEdram(std::vector<uint8_t>& out) override;
   bool DumpEdramSnapshotToFile(const std::filesystem::path& path) override;
 
  private:

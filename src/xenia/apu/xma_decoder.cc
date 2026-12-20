@@ -9,6 +9,7 @@
 
 #include "xenia/apu/xma_decoder.h"
 
+#include "xenia/base/snapshot_gate.h"
 #include "xenia/apu/xma_context.h"
 #include "xenia/apu/xma_context_fake.h"
 #include "xenia/apu/xma_context_master.h"
@@ -205,8 +206,11 @@ void XmaDecoder::WorkerThreadMain() {
   while (worker_running_) {
     // Okay, let's loop through XMA contexts to find ones we need to decode!
     bool did_work = false;
-    for (uint32_t n = 0; n < kContextCount; n++) {
-      did_work = contexts_[n]->Work() || did_work;
+    {
+      SnapshotGate::Activity active;
+      for (uint32_t n = 0; n < kContextCount; n++) {
+        did_work = contexts_[n]->Work() || did_work;
+      }
     }
 
     if (did_work) {

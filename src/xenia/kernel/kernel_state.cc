@@ -13,6 +13,7 @@
 
 #include "xenia/kernel/kernel_state.h"
 
+#include "xenia/base/snapshot_gate.h"
 #include "xenia/base/logging.h"
 #include "xenia/emulator.h"
 #include "xenia/hid/input_system.h"
@@ -718,6 +719,7 @@ void KernelState::SetExecutableModule(object_ref<UserModule> module) {
               fn = std::move(dispatch_queue_.front());
               dispatch_queue_.pop_front();
             }
+            SnapshotGate::Activity active;
             fn();
           }
           return 0;
@@ -2072,7 +2074,10 @@ void KernelState::InitializeKernelGuestGlobals() {
   // Start the update timer
   timestamp_timer_ = xe::threading::HighResolutionTimer::CreateRepeating(
       std::chrono::milliseconds(1),
-      [this]() { this->UpdateKeTimestampBundle(); });
+      [this]() {
+        SnapshotGate::Activity active;
+        this->UpdateKeTimestampBundle();
+      });
 }
 
 void KernelState::InitializeXbdmCpuCounters() {

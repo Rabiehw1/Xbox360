@@ -8,6 +8,7 @@
  */
 
 #include "xenia/base/opening.h"
+#include "xenia/base/snapshot_gate.h"
 #include "xenia/apu/audio_system.h"
 
 #include <limits>
@@ -97,6 +98,29 @@ X_STATUS AudioSystem::Setup(kernel::KernelState* kernel_state) {
   return X_STATUS_SUCCESS;
 }
 
+bool AudioSystem::CaptureAudio(AudioImage& image) {
+  static_assert(kMaximumClientCount == 8);
+  std::unique_lock guard(clients_mutex_, std::try_to_lock);
+  if (!guard) return false;
+  const uint64_t now = static_cast<uint64_t>(
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch()).count());
+  AudioImage staged{};
+  for (size_t i = 0; i < kMaximumClientCount; ++i) {
+    const auto& client = clients_[i];
+    if (!client.in_use) continue;
+    if (client.host_client) return false;
+    staged.slots[i] = {1, client.callback, client.callback_arg,
+                       client.wrapped_callback_arg, client.voice_category_change_mask,
+                       client.next_pump_us > now ? client.next_pump_us - now : 0};
+  }
+  for (size_t i = 0; i < kVoiceCategoryCount; ++i) {
+    staged.volumes[i] = voice_category_volumes_[i];
+  }
+  image = staged;
+  return true;
+}
+
 void AudioSystem::WorkerThreadMain() {
   // Initialize driver and ringbuffer.
   Initialize();
@@ -178,6 +202,7 @@ void AudioSystem::WorkerThreadMain() {
       continue;
     }
 
+    SnapshotGate::Activity active;
     // UnregisterClient waits on this after clearing in_use.
     std::lock_guard<std::mutex> cb_lk(clients_[client_index].callback_mutex);
 

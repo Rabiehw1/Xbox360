@@ -12,6 +12,7 @@
 #include <charconv>
 #include <new>
 
+#include "xenia/base/snapshot_gate.h"
 #include "xenia/base/clock.h"
 #include "xenia/base/logging.h"
 #include "xenia/base/math.h"
@@ -507,6 +508,7 @@ void GraphicsSystem::DispatchInterruptCallback(uint32_t source, uint32_t cpu) {
 }
 
 void GraphicsSystem::MarkVblank() {
+  SnapshotGate::Activity active;
   SCOPE_profile_cpu_f("gpu");
 
   // Capture vblank cadence so D1MODE_V_COUNTER tracks the actual rate
