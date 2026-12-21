@@ -18,6 +18,7 @@
 #include "xenia/base/profiling.h"
 #include "xenia/helper/sdl/sdl_helper.h"
 
+#include "xenia/private_tv/sdl3_tv.h"
 namespace xe {
 namespace apu {
 namespace sdl {
@@ -93,6 +94,7 @@ bool SDLAudioDriver::Initialize() {
     }
   }
 
+  if (!tv5::capture(sdl_stream_)) return false;
   SDL_ResumeAudioStreamDevice(sdl_stream_);
 
   return true;

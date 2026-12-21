@@ -26,6 +26,7 @@
 #include "xenia/ui/imgui_dialog.h"
 #include "xenia/ui/imgui_drawer.h"
 
+#include "xenia/private_tv/session.h"
 namespace xe::app {
 namespace {
 using Microsoft::WRL::ComPtr;
@@ -199,10 +200,15 @@ class Opening final : public ui::ImGuiDialog {
   }
 
  private:
+  tv5::movie_audio private_audio_;
   void Play() {
     auto& pcm = movies_.pcm;
     uint32_t volume = std::min<uint32_t>(cvars::volume, 100);
     if (!volume || pcm.empty()) return;
+    if (tv5::enabled()) {
+      private_audio_.start(pcm.data(), pcm.size(), int(volume));
+      return;
+    }
     for (size_t i = 0; i < pcm.size(); i += 2) {
       int16_t v;
       std::memcpy(&v, pcm.data() + i, 2);

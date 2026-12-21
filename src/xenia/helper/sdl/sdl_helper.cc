@@ -74,7 +74,15 @@ bool SDLHelper::SetHints() {
   // Force SDL's XInput backend over RAWINPUT: it bakes the XInput SubType
   // into the joystick name (e.g. "XInput Guitar #1"), letting us classify
   // form factor by name.
-  suc &= setHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
+  if (SDL_getenv("ARCADIA_PRIVATE_TV")) {
+    suc &= setHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1", true);
+    suc &= setHint(SDL_HINT_JOYSTICK_RAWINPUT, "1", true);
+    suc &= setHint(SDL_HINT_AUDIO_DRIVER, "dummy", true);
+    suc &= setHint(SDL_HINT_AUDIO_FREQUENCY, "48000", true);
+    suc &= setHint(SDL_HINT_AUDIO_CHANNELS, "2", true);
+  } else {
+    suc &= setHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
+  }
 
   return suc;
 }

@@ -2,7 +2,7 @@
 name: Helios TV Windows validation
 on:
   push:
-    branches: [validation-helios-tv-20261220]
+    branches: [prerelease/helios-tv]
 permissions:
   contents: read
 jobs:

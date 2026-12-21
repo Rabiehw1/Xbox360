@@ -39,6 +39,7 @@ DEFINE_path(mappings_file, "",
             "SDL");
 UPDATE_from_path(mappings_file, 2026, 5, 21, 12, "gamecontrollerdb.txt");
 
+#include "xenia/private_tv/sdl3_tv.h"
 namespace xe {
 namespace hid {
 namespace sdl {
@@ -729,6 +730,7 @@ void SDLInputDriver::HandleEvent(const SDL_Event& event) {
 
 void SDLInputDriver::OnControllerDeviceAdded(const SDL_Event& event) {
   // Open the controller.
+  if (tv5::enabled() && !tv_pad::allow(event.gdevice.which)) return;
   const auto controller = SDL_OpenGamepad(event.gdevice.which);
   if (!controller) {
     assert_always();
@@ -743,7 +745,7 @@ void SDLInputDriver::OnControllerDeviceAdded(const SDL_Event& event) {
   const SDL_JoystickType joy_type =
       SDL_GetJoystickType(SDL_GetGamepadJoystick(controller));
   const char* controller_name = GetDeviceName(controller);
-  const int xinput_slot = GetXInputSlot(controller);
+  const int xinput_slot = tv5::enabled() ? -1 : GetXInputSlot(controller);
   XELOGI(
       "SDL OnControllerDeviceAdded: \"{}\", "
       "JoystickType({}), "
@@ -757,7 +759,7 @@ void SDLInputDriver::OnControllerDeviceAdded(const SDL_Event& event) {
       SDL_GetGamepadVendor(controller), SDL_GetGamepadProduct(controller),
       guid_str);
   // Check if the controller has a player index LED.
-  int user_id = SDL_GetGamepadPlayerIndex(controller);
+  int user_id = tv5::enabled() ? 0 : SDL_GetGamepadPlayerIndex(controller);
   // Is that id already taken?
   if (user_id < 0 || user_id >= static_cast<int>(controllers_.size()) ||
       controllers_.at(user_id).sdl) {

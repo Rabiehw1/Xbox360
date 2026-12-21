@@ -48,6 +48,7 @@ DEFINE_bool(disable_doubleclick_fullscreen, false,
 #include "xenia/ui/surface_mac.h"
 #endif
 
+#include "xenia/private_tv/session.h"
 namespace xe {
 namespace ui {
 
@@ -419,8 +420,14 @@ bool WxWindow::OpenImpl() {
 #endif
 
   if (!cvars::disable_ui) {
-    frame_->Show(true);
-    render_target()->SetFocus();
+    if (tv5::enabled()) {
+      frame_->SetMenuBar(nullptr);
+      frame_->ShowWithoutActivating();
+      tv5::fit(static_cast<HWND>(frame_->GetHandle()));
+    } else {
+      frame_->Show(true);
+      render_target()->SetFocus();
+    }
   }
 
   wxSize client_size = render_target()->GetClientSize();

@@ -339,6 +339,7 @@ DEFINE_bool(offer_title_updates, false,
             "Offers to install a title update for a game when it's launched.",
             "General");
 
+#include "xenia/private_tv/session.h"
 namespace xe {
 namespace app {
 
@@ -1063,6 +1064,10 @@ void EmulatorWindow::OnEmulatorInitialized() {
   if (arcadia_tv::active()) {
     tv_pause_timer_ = std::make_unique<wxTimer>();
     tv_pause_timer_->Bind(wxEVT_TIMER, [this](wxTimerEvent&) {
+      if (tv5::enabled()) {
+        auto* wxwin = dynamic_cast<ui::WxWindow*>(window_.get());
+        if (wxwin && wxwin->frame()) tv5::fit(static_cast<HWND>(wxwin->frame()->GetHandle()));
+      }
       const bool ready = !opening::active && emulator_->is_title_open() &&
                          !emulator_->is_relaunching() && !emulator_->checkpoint_busy();
       if (game_menu_ || !arcadia_tv::take_pause(ready && !HasOpenDialogs())) {
@@ -1227,6 +1232,7 @@ void EmulatorWindow::EmulatorWindowListener::OnUsbDeviceChanged(
 }
 
 bool EmulatorWindow::Initialize() {
+  if (!tv5::prepare()) return false;
   window_->AddListener(&window_listener_);
   window_->AddInputListener(&window_listener_, kZOrderEmulatorWindowInput);
 
@@ -2657,6 +2663,7 @@ void EmulatorWindow::RestoreListWindow() {
 }
 
 bool EmulatorWindow::MayTakeFocus() const {
+  if (tv5::enabled()) return false;
   auto* wx_window = dynamic_cast<ui::WxWindow*>(window_.get());
   wxFrame* frame = wx_window ? wx_window->frame() : nullptr;
   if (!frame || !frame->IsShown()) {
@@ -2713,7 +2720,7 @@ void EmulatorWindow::ApplyContentVisibility() {
     return;
   }
 
-  bool fullscreen = window_->IsFullscreen();
+  bool fullscreen = tv5::enabled() || window_->IsFullscreen();
   bool title_open = emulator_ && emulator_->is_title_open();
   bool render_active = title_open || target_pending_launch_;
   bool show_render = fullscreen || render_active;
@@ -3156,6 +3163,7 @@ void EmulatorWindow::GpuClearCaches() {
 }
 
 void EmulatorWindow::SetFullscreen(bool fullscreen) {
+  if (tv5::enabled()) return;
   if (window_->IsFullscreen() == fullscreen) {
     return;
   }

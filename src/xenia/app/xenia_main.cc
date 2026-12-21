@@ -193,6 +193,7 @@ static void do_ntdll_rdrand_patch() {
 // end ntdll rdrand patch
 #endif
 
+#include "xenia/private_tv/session.h"
 namespace xe {
 namespace app {
 
@@ -369,7 +370,7 @@ std::unique_ptr<apu::AudioSystem> EmulatorApp::CreateAudioSystem(
   factory.Add<apu::sdl::SDLAudioSystem>("sdl");
 #endif  // !XE_PLATFORM_ANDROID
   factory.Add<apu::nop::NopAudioSystem>("nop");
-  return factory.Create(cvars::apu, processor);
+  return factory.Create(tv5::enabled() ? "sdl" : cvars::apu, processor);
 }
 
 std::unique_ptr<gpu::GraphicsSystem> EmulatorApp::CreateGraphicsSystem() {
@@ -421,7 +422,7 @@ std::vector<std::unique_ptr<hid::InputDriver>> EmulatorApp::CreateInputDrivers(
     factory.Add("sdl", xe::hid::sdl::Create);
 #endif  // !XE_PLATFORM_ANDROID
     // Keyboard is in kAlwaysOn so it loads regardless of `hid=` selection.
-    factory.Add("keyboard", xe::hid::keyboard::Create);
+    if (!tv5::enabled()) factory.Add("keyboard", xe::hid::keyboard::Create);
     for (auto& driver : factory.CreateAll(cvars::hid, window,
                                           EmulatorWindow::kZOrderHidInput)) {
       if (XSUCCEEDED(driver->Setup())) {
