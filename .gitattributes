@@ -10,3 +10,7 @@
 
 src/**/shaders/bytecode/** linguist-generated=true
 src/**/testing/** linguist-detectable=false
+
+# Keep shader macro continuations consistent across Windows and Linux.
+*.xesli text eol=lf
+*.slang text eol=lf
