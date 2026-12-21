@@ -67,10 +67,22 @@ bool SDLAudioDriver::Initialize() {
   spec.channels = static_cast<int>(frame_channels_);
   spec.freq = static_cast<int>(frame_frequency_);
 
+  // The dummy backend adopts the first client's format, which can be
+  // six-channel guest audio. Keep the TV mix fixed across client changes.
+  SDL_AudioSpec mix = spec;
+  if (tv5::enabled()) {
+    mix.freq = 48000;
+    mix.channels = 2;
+  }
   sdl_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
-                                          &spec, SDLCallback, this);
+                                          &mix, SDLCallback, this);
   if (!sdl_stream_) {
     XELOGE("SDL_OpenAudioDeviceStream() failed: {}", SDL_GetError());
+    return false;
+  }
+
+  if (tv5::enabled() && !SDL_SetAudioStreamFormat(sdl_stream_, &spec, nullptr)) {
+    XELOGE("TV source format setup failed: {}", SDL_GetError());
     return false;
   }
 
