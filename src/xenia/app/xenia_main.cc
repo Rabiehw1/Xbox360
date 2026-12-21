@@ -644,14 +644,20 @@ void EmulatorApp::EmulatorThread() {
     }
     // Re-setup presenter painting — needed after in-process relaunch
     // creates a new graphics system.
-    if (app_context().IsInUIThread()) {
+    auto attach = [this]() {
       emulator_window_->SetupGraphicsSystemPresenterPainting();
+#if XE_PLATFORM_WIN32
+      if (opening::relaunch_pending && !opening::active) {
+        opening::relaunch_pending = false;
+        StartOpening(emulator_window_->imgui_drawer(), emulator_->input_system());
+      }
+#endif
       emulator_window_->UpdateTitle();
+    };
+    if (app_context().IsInUIThread()) {
+      attach();
     } else {
-      app_context().CallInUIThread([this]() {
-        emulator_window_->SetupGraphicsSystemPresenterPainting();
-        emulator_window_->UpdateTitle();
-      });
+      app_context().CallInUIThread(std::move(attach));
     }
     emulator_thread_event_->Set();
   });

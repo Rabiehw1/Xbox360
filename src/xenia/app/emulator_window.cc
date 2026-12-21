@@ -984,7 +984,16 @@ void EmulatorWindow::OnEmulatorInitialized() {
   });
   // The title's dialogs close while the threads waiting on them still run.
   emulator_->on_title_closing.AddListener([this]() {
-    app_context_.CallInUIThreadSynchronous([this]() { ClearDialogs(); });
+    app_context_.CallInUIThreadSynchronous([this]() {
+      // A bootstrap executable can replace the title before its first paint.
+      // The input system and texture must be rebuilt for the new presenter.
+      if (!emulator_->is_relaunching()) {
+        opening::relaunch_pending = false;
+      } else if (tv5::enabled() && opening::awaiting_frame) {
+        opening::relaunch_pending = true;
+      }
+      ClearDialogs();
+    });
   });
   // The title's threads are gone, so it queues no notifications after this.
   // Its GPU is stopped too, which drops any shader report still to come.

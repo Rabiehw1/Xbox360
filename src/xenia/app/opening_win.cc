@@ -186,6 +186,7 @@ class Opening final : public ui::ImGuiDialog {
   Opening(ui::ImGuiDrawer* drawer, hid::InputSystem* input, const Path& video)
       : ImGuiDialog(drawer), input_(input) {
     XELOGI("Opening scheduled (private TV: {})", tv5::enabled());
+    opening::awaiting_frame = true;
     opening::active = true;
     input_->AddUIInputBlocker();
     movies_.Start(std::filesystem::path(xe::to_utf16(opening::power_on)), video);
@@ -198,6 +199,7 @@ class Opening final : public ui::ImGuiDialog {
     }
     input_->RemoveUIInputBlocker();
     XELOGI("Opening released (playback started: {})", start_ != 0);
+    opening::awaiting_frame = false;
     opening::active = false;
   }
 
@@ -239,6 +241,7 @@ class Opening final : public ui::ImGuiDialog {
     // Never skip on the same press that launched the game.
     if (!down && now - entered_ > 180) ready_ = true;
     if (ready_ && down) {
+      opening::awaiting_frame = false;
       XELOGI("Opening skipped");
       Close();
       return;
@@ -272,6 +275,7 @@ class Opening final : public ui::ImGuiDialog {
         XELOGI("Opening video {}x{} at {} ms", width_, height_, elapsed);
       }
       if (!start_) {
+        opening::awaiting_frame = false;
         Play();
         start_ = GetTickCount64();
       }
