@@ -1,4 +1,4 @@
-// Waternoose startup video. Uses the game's presenter and never creates a window.
+// Waternoose startup. Only the game presenter displays frames.
 #include "xenia/app/opening.h"
 
 #include <algorithm>
@@ -16,6 +16,7 @@
 #include <mfreadwrite.h>
 #include <mmsystem.h>
 #include <wrl/client.h>
+#include "ArcadiaRenderer.h"
 
 #include "xenia/apu/apu_flags.h"
 #include "xenia/base/filesystem.h"
@@ -86,6 +87,18 @@ class Movies {
     if (!Read(second, true, arcadia ? 4000 : 0)) return false;
     duration = arcadia ? 9000 : 5000;
     pcm.resize(size_t(duration) * 192);
+    arcadia_intro::Renderer renderer;
+    if (arcadia && renderer.start(first, arcadia_intro::PowerOn, &arcadia_intro::Waternoose)) {
+      for (unsigned f = 0; f < 270; ++f) {
+        Picture picture{1280, 720, f * 1000 / 30, Bytes(1280 * 720 * 4)};
+        if (!renderer.draw(f, picture.rgba.data())) return false;
+        std::unique_lock lock(mutex_);
+        space_.wait(lock, [this] { return stop_ || queue_.size() < 4; });
+        if (stop_) return true;
+        queue_.push_back(std::move(picture));
+      }
+      return true;
+    }
     if (arcadia && !Read(first, false, 0)) return false;
     return Read(second, false, arcadia ? 4000 : 0);
   }
