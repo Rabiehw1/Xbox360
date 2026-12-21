@@ -22,6 +22,11 @@
 namespace xe {
 namespace apu {
 namespace sdl {
+namespace {
+std::mutex tv_device_mutex;
+SDL_AudioDeviceID tv_device = 0;
+unsigned tv_clients = 0;
+}  // namespace
 
 SDLAudioDriver::SDLAudioDriver(xe::threading::Semaphore* semaphore,
                                uint32_t frequency, uint32_t channels,
@@ -67,22 +72,41 @@ bool SDLAudioDriver::Initialize() {
   spec.channels = static_cast<int>(frame_channels_);
   spec.freq = static_cast<int>(frame_frequency_);
 
-  // The dummy backend adopts the first client's format, which can be
-  // six-channel guest audio. Keep the TV mix fixed across client changes.
-  SDL_AudioSpec mix = spec;
   if (tv5::enabled()) {
-    mix.freq = 48000;
-    mix.channels = 2;
+    // The game can register multiple audio clients. SDL post-mix callbacks
+    // run once per logical device. Bind all clients to the same stereo clock.
+    if (spec.channels == 6 && need_format_conversion_) {
+      spec.channels = 2;
+      manual_downmix_5_1_to_stereo_ = true;
+    }
+    sdl_stream_ = SDL_CreateAudioStream(&spec, &spec);
+    if (!sdl_stream_ ||
+        !SDL_SetAudioStreamGetCallback(sdl_stream_, SDLCallback, this)) {
+      XELOGE("TV audio stream failed: {}", SDL_GetError());
+      return false;
+    }
+    std::lock_guard<std::mutex> guard(tv_device_mutex);
+    if (!tv_device) {
+      SDL_AudioSpec mix = {SDL_AUDIO_F32, 2, 48000};
+      tv_device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &mix);
+    }
+    if (!tv_device || !SDL_BindAudioStream(tv_device, sdl_stream_) ||
+        (!tv_clients && !tv5::capture(sdl_stream_))) {
+      XELOGE("TV audio binding failed: {}", SDL_GetError());
+      if (!tv_clients && tv_device) {
+        SDL_CloseAudioDevice(tv_device);
+        tv_device = 0;
+      }
+      return false;
+    }
+    ++tv_clients;
+    tv_bound_ = true;
+    return SDL_ResumeAudioDevice(tv_device);
   }
   sdl_stream_ = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK,
-                                          &mix, SDLCallback, this);
+                                          &spec, SDLCallback, this);
   if (!sdl_stream_) {
     XELOGE("SDL_OpenAudioDeviceStream() failed: {}", SDL_GetError());
-    return false;
-  }
-
-  if (tv5::enabled() && !SDL_SetAudioStreamFormat(sdl_stream_, &spec, nullptr)) {
-    XELOGE("TV source format setup failed: {}", SDL_GetError());
     return false;
   }
 
@@ -106,7 +130,6 @@ bool SDLAudioDriver::Initialize() {
     }
   }
 
-  if (!tv5::capture(sdl_stream_)) return false;
   SDL_ResumeAudioStreamDevice(sdl_stream_);
 
   return true;
@@ -138,6 +161,14 @@ void SDLAudioDriver::Shutdown() {
     // device and close it on destroy.
     SDL_DestroyAudioStream(sdl_stream_);
     sdl_stream_ = nullptr;
+  }
+  if (tv_bound_) {
+    std::lock_guard<std::mutex> guard(tv_device_mutex);
+    tv_bound_ = false;
+    if (!--tv_clients) {
+      SDL_CloseAudioDevice(tv_device);
+      tv_device = 0;
+    }
   }
   if (sdl_initialized_) {
     SDL_QuitSubSystem(SDL_INIT_AUDIO);

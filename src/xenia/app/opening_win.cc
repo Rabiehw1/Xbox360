@@ -185,6 +185,7 @@ class Opening final : public ui::ImGuiDialog {
  public:
   Opening(ui::ImGuiDrawer* drawer, hid::InputSystem* input, const Path& video)
       : ImGuiDialog(drawer), input_(input) {
+    XELOGI("Opening scheduled (private TV: {})", tv5::enabled());
     opening::active = true;
     input_->AddUIInputBlocker();
     movies_.Start(std::filesystem::path(xe::to_utf16(opening::power_on)), video);
@@ -196,6 +197,7 @@ class Opening final : public ui::ImGuiDialog {
       waveOutClose(sound_);
     }
     input_->RemoveUIInputBlocker();
+    XELOGI("Opening released (playback started: {})", start_ != 0);
     opening::active = false;
   }
 
@@ -266,7 +268,7 @@ class Opening final : public ui::ImGuiDialog {
         height_ = picture.height;
         texture_ = renderer->CreateTexture(width_, height_, ui::ImmediateTextureFilter::kLinear,
                                            false, picture.rgba.data());
-        if (!texture_) { Close(); return; }
+        if (!texture_) { XELOGW("Opening texture unavailable"); Close(); return; }
         XELOGI("Opening video {}x{} at {} ms", width_, height_, elapsed);
       }
       if (!start_) {

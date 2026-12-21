@@ -42,6 +42,7 @@ class SDLAudioDriver : public AudioDriver {
   xe::threading::Semaphore* semaphore_ = nullptr;
 
   SDL_AudioStream* sdl_stream_ = nullptr;
+  bool tv_bound_ = false;
   bool sdl_initialized_ = false;
 
   float volume_ = 1.0f;
