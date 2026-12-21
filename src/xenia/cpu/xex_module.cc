@@ -1737,47 +1737,49 @@ void XexInfoCache::Init(XexModule* xexmod) {
 
   infocache_path.append(xexmod->image_sha_str_);
 
-  std::filesystem::create_directories(infocache_path);
-  infocache_path.append("executable_addr_flags.bin");
-
-  unsigned num_codebytes = xexmod->high_address_ - xexmod->low_address_;
-  num_codebytes += 3;  // round up to nearest multiple of 4
-  num_codebytes &= ~3;
-
-  auto try_open = [this, &infocache_path, num_codebytes]() {
-    bool did_exist = true;
-    const size_t file_size = sizeof(InfoCacheFlagsHeader) +
-                             (sizeof(InfoCacheFlags) * (num_codebytes / 4));
-
-    if (!std::filesystem::exists(infocache_path)) {
-      xe::filesystem::CreateEmptyFile(infocache_path);
-      std::filesystem::resize_file(infocache_path, file_size);
-      did_exist = false;
+#if XE_PLATFORM_WIN32
+  // A private Arcadia profile adds several directory levels before the
+  // per-module directory. Use the extended syntax for long local/UNC paths.
+  if (infocache_path.is_absolute() && infocache_path.native().size() + 26 >= 260) {
+    auto path = infocache_path.lexically_normal().make_preferred().native();
+    if (path.rfind(L"\\\\?\\", 0) != 0 && path.rfind(L"\\\\.\\", 0) != 0) {
+      infocache_path = path.rfind(L"\\\\", 0) == 0
+                           ? L"\\\\?\\UNC\\" + path.substr(2)
+                           : L"\\\\?\\" + path;
     }
-
-    // todo: prepopulate with stuff from pdata, dll exports
-    this->executable_addr_flags_ = MappedMemory::Open(
-        infocache_path, xe::MappedMemory::Mode::kReadWrite, 0,
-        file_size);  // one infocacheflags entry for each PPC instr-sized addr
-
-    return did_exist;
-  };
-
-  bool did_exist = try_open();
-  if (!GetHeader()) {
+  }
+#endif
+  std::error_code ec;
+  std::filesystem::create_directories(infocache_path, ec);
+  if (ec) {
+    XELOGW("Unable to create instruction cache directory ({})", ec.value());
     return;
   }
-
-  if (!did_exist) {
-    GetHeader()->version = CURRENT_INFOCACHE_VERSION;
-
-  } else {
-    if (GetHeader()->version != CURRENT_INFOCACHE_VERSION) {
-      this->executable_addr_flags_->Close();
-      std::filesystem::remove(infocache_path);
-      try_open();
+  infocache_path.append("executable_addr_flags.bin");
+  const size_t code_size = xexmod->high_address_ - xexmod->low_address_;
+  const size_t file_size = sizeof(InfoCacheFlagsHeader) +
+      sizeof(InfoCacheFlags) * ((code_size + 3) / 4);
+  // Cache files are optional. A read-only profile or failed allocation
+  // must not throw out of the emulator thread.
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    const bool exists = std::filesystem::exists(infocache_path, ec);
+    if (ec) break;
+    if (!exists) {
+      if (!xe::filesystem::CreateEmptyFile(infocache_path)) break;
+      std::filesystem::resize_file(infocache_path, file_size, ec);
+      if (ec) break;
     }
+    executable_addr_flags_ = MappedMemory::Open(
+        infocache_path, xe::MappedMemory::Mode::kReadWrite, 0, file_size);
+    auto* header = GetHeader();
+    if (!header) break;
+    if (!exists) header->version = CURRENT_INFOCACHE_VERSION;
+    if (header->version == CURRENT_INFOCACHE_VERSION) return;
+    executable_addr_flags_.reset();
+    if (attempt || !std::filesystem::remove(infocache_path, ec)) break;
   }
+  executable_addr_flags_.reset();
+  XELOGW("Instruction cache unavailable, continuing without it");
 }
 InfoCacheFlags* XexModule::GetInstructionAddressFlags(uint32_t guest_addr) {
   if (guest_addr < low_address_ || guest_addr > high_address_) {
