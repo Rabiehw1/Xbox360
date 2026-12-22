@@ -149,9 +149,9 @@ static wxPoint ReadInitialFramePositionFromConfig() {
 }
 
 void WxWindow::SaveGeometryToConfig() {
-  // A frame disable_ui keeps hidden was never placed and has no geometry worth
-  // keeping.
-  if (!frame_ || frame_->IsFullScreen() || cvars::disable_ui) {
+  // Private TV fits a borderless window to its virtual display without
+  // entering wx fullscreen. Never save that placement as desktop geometry.
+  if (!frame_ || frame_->IsFullScreen() || cvars::disable_ui || tv5::enabled()) {
     return;
   }
   auto* config = wxConfigBase::Get();
@@ -169,10 +169,23 @@ void WxWindow::SaveGeometryToConfig() {
 }
 
 void WxWindow::RestoreGeometryFromConfig() {
-  // Position is applied at frame construction; only maximized state remains.
-  if (!frame_) {
+  if (!frame_ || tv5::enabled()) {
     return;
   }
+#if XE_PLATFORM_WIN32
+  // Older private TV sessions could save the virtual monitor's coordinates.
+  // Windows still considers it attached. Check the actual frame before
+  // maximizing or entering fullscreen, preserving other desktop monitors.
+  HWND hwnd = static_cast<HWND>(frame_->GetHandle());
+  HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+  MONITORINFOEXW tv{};
+  if (!monitor ||
+      (private_tv::locate(tv) &&
+       monitor == MonitorFromRect(&tv.rcMonitor, MONITOR_DEFAULTTONULL))) {
+    const wxRect work = wxDisplay().GetClientArea();
+    frame_->Move(work.GetTopLeft());
+  }
+#endif
   auto* config = wxConfigBase::Get();
   if (!config) {
     return;
